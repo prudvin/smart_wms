@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success" style="margin-top: 12px;"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error" style="margin-top: 12px;"><%= errorMessage %></div>
+      <% } %>
+
+      <%
+        // Distinct filter options, derived from the rows actually loaded —
+        // bins are kept paired with their warehouse so the Bin filter can
+        // narrow to whichever warehouse is selected.
+        const warehouseOptions = [...new Map(
+          inventory.filter((l) => l.warehouse_code).map((l) => [l.warehouse_code, l.warehouse_name])
+        ).entries()];
+        const binOptions = [...new Map(
+          inventory.filter((l) => l.resource_code).map((l) => [l.resource_code, { name: l.resource_name, warehouse: l.warehouse_code || '' }])
+        ).entries()];
+        const productOptions = [...new Map(
+          inventory.filter((l) => l.product_code).map((l) => [l.product_code, l.product_name])
+        ).entries()];
+      %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Inventory</h2>
+          <div class="header-actions">
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search inventory..." aria-label="Search inventory" />
+          </div>
+        </div>
+        <p class="muted-text">Stock currently on hand for every bin and product, across the warehouses you have access to.</p>
+
+        <div class="filter-bar">
+          <label>
+            <span>Warehouse</span>
+            <select id="warehouse-filter" class="input">
+              <option value="">All warehouses</option>
+              <% warehouseOptions.forEach(([code, name]) => { %>
+                <option value="<%= code %>"><%= code %> — <%= name %></option>
+              <% }) %>
+            </select>
+          </label>
+          <label>
+            <span>Bin</span>
+            <select id="bin-filter" class="input">
+              <option value="">All bins</option>
+              <% binOptions.forEach(([code, info]) => { %>
+                <option value="<%= code %>" data-warehouse="<%= info.warehouse %>"><%= code %> — <%= info.name %></option>
+              <% }) %>
+            </select>
+          </label>
+          <label>
+            <span>Product</span>
+            <select id="product-filter" class="input">
+              <option value="">All products</option>
+              <% productOptions.forEach(([code, name]) => { %>
+                <option value="<%= code %>"><%= code %> — <%= name %></option>
+              <% }) %>
+            </select>
+          </label>
+          <button type="button" class="filter-clear" id="clear-filters-btn">Clear filters</button>
+        </div>
+
+        <div class="table-wrapper">
+          <table class="resource-table" data-sortable>
+            <thead>
+              <tr>
+                <th data-sort="text">Warehouse</th>
+                <th data-sort="text">Bin</th>
+                <th data-sort="text">Product</th>
+                <th data-sort="text">Batch</th>
+                <th data-sort="number">Quantity</th>
+                <th data-sort="text">UoM</th>
+                <th data-sort="text">Last Updated</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% inventory.forEach((line) => { %>
+                <tr data-warehouse="<%= line.warehouse_code || '' %>" data-bin="<%= line.resource_code || '' %>" data-product="<%= line.product_code || '' %>">
+                  <td data-label="Warehouse"><%= line.warehouse_code ? line.warehouse_code + ' — ' + line.warehouse_name : '—' %></td>
+                  <td data-label="Bin"><%= line.resource_code ? line.resource_code + ' — ' + line.resource_name : '—' %></td>
+                  <td data-label="Product"><%= line.product_code ? line.product_code + ' — ' + line.product_name : '—' %></td>
+                  <td data-label="Batch"><%= line.batch || '—' %></td>
+                  <td data-label="Quantity"><%= line.quantity %></td>
+                  <td data-label="UoM"><%= line.uom || '—' %></td>
+                  <td data-label="Last Updated"><%= line.updated_at %></td>
+                </tr>
+              <% }) %>
+              <% if (!inventory.length) { %>
+                <tr class="empty-row"><td colspan="7" class="muted-text">No stock recorded yet.</td></tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="/js/table-sort.js"></script>
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const warehouseFilter = document.getElementById('warehouse-filter');
+        const binFilter = document.getElementById('bin-filter');
+        const productFilter = document.getElementById('product-filter');
+        const clearBtn = document.getElementById('clear-filters-btn');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!tableBody) return;
+
+        const allBinOptions = Array.from(binFilter.options);
+
+        function applyFilters() {
+          const query = searchInput.value.trim().toLowerCase();
+          const warehouse = warehouseFilter.value;
+          const bin = binFilter.value;
+          const product = productFilter.value;
+
+          Array.from(tableBody.rows).forEach((row) => {
+            if (!row.dataset) return;
+            const matchesText = !query || row.textContent.toLowerCase().includes(query);
+            const matchesWarehouse = !warehouse || row.dataset.warehouse === warehouse;
+            const matchesBin = !bin || row.dataset.bin === bin;
+            const matchesProduct = !product || row.dataset.product === product;
+            row.style.display = (matchesText && matchesWarehouse && matchesBin && matchesProduct) ? '' : 'none';
+          });
+        }
+
+        // Narrow the Bin dropdown to the selected warehouse; reset it if the
+        // currently chosen bin doesn't belong there.
+        warehouseFilter.addEventListener('change', () => {
+          const warehouse = warehouseFilter.value;
+          const keep = allBinOptions.filter((option) => !option.value || !warehouse || option.dataset.warehouse === warehouse);
+          binFilter.innerHTML = '';
+          keep.forEach((option) => binFilter.appendChild(option.cloneNode(true)));
+          if (!keep.some((option) => option.value === binFilter.value)) binFilter.value = '';
+          applyFilters();
+        });
+
+        binFilter.addEventListener('change', applyFilters);
+        productFilter.addEventListener('change', applyFilters);
+        searchInput.addEventListener('input', applyFilters);
+
+        clearBtn.addEventListener('click', () => {
+          searchInput.value = '';
+          warehouseFilter.value = '';
+          binFilter.innerHTML = '';
+          allBinOptions.forEach((option) => binFilter.appendChild(option.cloneNode(true)));
+          productFilter.value = '';
+          applyFilters();
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

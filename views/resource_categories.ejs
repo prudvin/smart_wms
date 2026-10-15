@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Resource category</h2>
+          <div class="header-actions">
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search resource categories..." aria-label="Search resource categories" />
+            <button type="button" class="btn btn-primary small-btn" id="open-create-resource-panel">Create</button>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="resource-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Code</th>
+                <th>Allowed Actions</th>
+                <th>Resource Type</th>
+                <th>Warehouse</th>
+                <th>Description</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% resourceCategories.forEach((category) => { %>
+                <tr>
+                  <td data-label="Name"><%= category.name %></td>
+                  <td data-label="Code"><%= category.code %></td>
+                  <td data-label="Allowed Actions">
+                    <% const actions = Array.isArray(category.allowedActionList) ? category.allowedActionList : []; %>
+                    <% if (actions.length) { %>
+                      <div class="inline-action-list">
+                        <% actions.forEach((action) => { %>
+                          <span class="action-chip"><%= action %></span>
+                        <% }) %>
+                      </div>
+                    <% } else { %>
+                      <span class="muted-text">—</span>
+                    <% } %>
+                  </td>
+                  <td data-label="Resource Type"><%= category.resourceTypeName || '—' %></td>
+                  <td data-label="Warehouse"><%= category.warehouseName || '—' %></td>
+                  <td data-label="Description"><%= category.description || '—' %></td>
+                  <td data-label="Status">
+                    <span class="status-badge <%= category.is_active ? 'active' : 'inactive' %>">
+                      <%= category.is_active ? 'Active' : 'Inactive' %>
+                    </span>
+                  </td>
+                  <td data-label="Actions">
+                    <div class="table-action-buttons icon-only-actions">
+                      <button type="button" class="icon-btn edit-resource-btn" data-id="<%= category.id %>" data-code="<%= category.code %>" data-name="<%= category.name %>" data-description="<%= category.description || '' %>" data-actions="<%= (category.allowedActionList || []).join(',') %>" data-warehouse-id="<%= category.warehouse_id || '' %>" data-resource-type-id="<%= category.resource_type_id || '' %>" title="Edit" aria-label="Edit resource category">
+                        ✏️
+                      </button>
+                      <button type="submit" form="delete-resource-form-<%= category.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this resource category?');" title="Delete" aria-label="Delete resource category">
+                        🗑️
+                      </button>
+                      <form id="delete-resource-form-<%= category.id %>" action="/resource-categories/<%= category.id %>/delete" method="post" style="display:none;"></form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="resource-panel-backdrop" class="resource-panel-backdrop hidden"></div>
+    <aside id="resource-panel" class="resource-panel" aria-label="Resource category form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3 id="resource-panel-title">Create resource category</h3>
+        <button type="button" class="close-panel-btn" id="close-resource-panel" aria-label="Close">×</button>
+      </div>
+
+      <form id="resource-category-panel-form" action="/resource-categories" method="post" class="resource-panel-form">
+        <input type="hidden" name="mode" id="resource-mode" value="create" />
+
+        <label>
+          <span>Code</span>
+          <select name="code" id="resource-code" class="input" required>
+            <option value="BIN">BIN</option>
+            <option value="WORK_CENTER">WORK_CENTER</option>
+            <option value="GATES">GATES</option>
+            <option value="CARTS">CARTS</option>
+          </select>
+        </label>
+
+        <label>
+          <span>Name</span>
+          <input type="text" id="resource-name" name="name" class="input" placeholder="Bin" required />
+        </label>
+
+        <label>
+          <span>Allowed actions</span>
+          <div class="checkbox-group">
+            <label class="checkbox-option">
+              <input type="checkbox" name="allowed_actions" value="inventory" />
+              <span>inventory</span>
+            </label>
+            <label class="checkbox-option">
+              <input type="checkbox" name="allowed_actions" value="consume" />
+              <span>consume</span>
+            </label>
+            <label class="checkbox-option">
+              <input type="checkbox" name="allowed_actions" value="generate" />
+              <span>generate</span>
+            </label>
+          </div>
+        </label>
+
+        <label>
+          <span>Warehouse</span>
+          <select name="warehouse_id" id="resource-warehouse-id" class="input" required>
+            <option value="">Select warehouse</option>
+            <% if (warehouses && warehouses.length) { %>
+              <% warehouses.forEach((warehouse) => { %>
+                <option value="<%= warehouse.id %>"><%= warehouse.name %> (<%= warehouse.code %>)</option>
+              <% }) %>
+            <% } %>
+          </select>
+        </label>
+
+        <label>
+          <span>Resource type</span>
+          <select name="resource_type_id" id="resource-type-id" class="input" required>
+            <option value="">Select resource type</option>
+            <% if (resourceTypes && resourceTypes.length) { %>
+              <% resourceTypes.forEach((resourceType) => { %>
+                <option value="<%= resourceType.id %>"><%= resourceType.name %> (<%= resourceType.code %>)</option>
+              <% }) %>
+            <% } %>
+          </select>
+        </label>
+
+        <label>
+          <span>Description</span>
+          <input type="text" id="resource-description" name="description" class="input" placeholder="Storage location for inventory" />
+        </label>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" id="cancel-resource-panel">Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <script>
+      const resourcePanel = document.getElementById('resource-panel');
+      const resourceBackdrop = document.getElementById('resource-panel-backdrop');
+      const resourcePanelForm = document.getElementById('resource-category-panel-form');
+      const resourcePanelTitle = document.getElementById('resource-panel-title');
+      const resourceMode = document.getElementById('resource-mode');
+      const resourceCode = document.getElementById('resource-code');
+      const resourceName = document.getElementById('resource-name');
+      const resourceDescription = document.getElementById('resource-description');
+      const resourceWarehouseSelect = document.getElementById('resource-warehouse-id');
+      const resourceTypeSelect = document.getElementById('resource-type-id');
+
+      function openResourcePanel({ mode, code = '', name = '', description = '', actions = [], warehouseId = '', resourceTypeId = '' }) {
+        resourceMode.value = mode;
+        resourcePanelTitle.textContent = mode === 'edit' ? 'Edit resource category' : 'Create resource category';
+        resourceCode.value = code;
+        resourceName.value = name;
+        resourceDescription.value = description;
+        resourceWarehouseSelect.value = warehouseId;
+        resourceTypeSelect.value = resourceTypeId;
+
+        const isEdit = mode === 'edit';
+        resourceCode.disabled = isEdit;
+        resourceCode.readOnly = isEdit;
+        resourceCode.required = !isEdit;
+
+        const actionCheckboxes = document.querySelectorAll('#resource-category-panel-form input[name="allowed_actions"]');
+        actionCheckboxes.forEach((checkbox) => {
+          checkbox.checked = actions.includes(checkbox.value);
+        });
+
+        if (mode === 'edit') {
+          resourcePanelForm.action = '/resource-categories/' + resourcePanel.dataset.categoryId;
+        } else {
+          resourcePanelForm.action = '/resource-categories';
+        }
+
+        resourcePanel.classList.add('open');
+        resourceBackdrop.classList.remove('hidden');
+        resourcePanel.setAttribute('aria-hidden', 'false');
+      }
+
+      function closeResourcePanel() {
+        resourcePanel.classList.remove('open');
+        resourceBackdrop.classList.add('hidden');
+        resourcePanel.setAttribute('aria-hidden', 'true');
+      }
+
+      document.getElementById('open-create-resource-panel').addEventListener('click', () => {
+        resourcePanel.dataset.categoryId = '';
+        openResourcePanel({ mode: 'create' });
+      });
+
+      document.getElementById('close-resource-panel').addEventListener('click', closeResourcePanel);
+      document.getElementById('cancel-resource-panel').addEventListener('click', closeResourcePanel);
+      resourceBackdrop.addEventListener('click', closeResourcePanel);
+
+      document.querySelectorAll('.edit-resource-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+          resourcePanel.dataset.categoryId = button.dataset.id;
+          openResourcePanel({
+            mode: 'edit',
+            code: button.dataset.code,
+            name: button.dataset.name,
+            description: button.dataset.description,
+            actions: (button.dataset.actions || '').split(',').filter(Boolean),
+            warehouseId: button.dataset.warehouseId || '',
+            resourceTypeId: button.dataset.resourceTypeId || ''
+          });
+        });
+      });
+    </script>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

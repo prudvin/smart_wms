@@ -1,0 +1,59 @@
+<%# Header fields shared by the create panel (orders.ejs) and the edit panel (order_detail.ejs). %>
+<% const current = typeof order !== 'undefined' && order ? order : {}; %>
+<% const isEdit = Boolean(current.id); %>
+<label>
+  <span><%= config.documentLabel %> Number</span>
+  <input type="text" name="document_number" class="input" placeholder="<%= config.documentPlaceholder %>" value="<%= current.document_number || '' %>" <%= isEdit ? 'disabled' : 'required' %> />
+</label>
+
+<label>
+  <span>Warehouse</span>
+  <select name="warehouse_id" class="input" required>
+    <option value="">Select warehouse</option>
+    <% warehouses.forEach((warehouse) => { %>
+      <option value="<%= warehouse.id %>" <%= current.warehouse_id === warehouse.id ? 'selected' : '' %>><%= warehouse.code %> — <%= warehouse.name %></option>
+    <% }) %>
+  </select>
+</label>
+
+<label>
+  <span><%= config.partnerLabel %></span>
+  <select name="partner_id" class="input" required>
+    <option value="">Select <%= config.partnerLabel.toLowerCase() %></option>
+    <% partners.forEach((partner) => { %>
+      <option value="<%= partner.id %>" <%= current.partner_id === partner.id ? 'selected' : '' %>><%= partner.code %> — <%= partner.name %></option>
+    <% }) %>
+  </select>
+  <% if (!partners.length) { %>
+    <small class="muted-text">No active partners of type <%= config.partnerTypes.join(' or ') %>. Add one under Master Data → Partners.</small>
+  <% } %>
+</label>
+
+<label>
+  <span>Document Date</span>
+  <input type="date" name="document_date" class="input" value="<%= current.document_date || '' %>" />
+</label>
+
+<label>
+  <span><%= config.plannedDateLabel %></span>
+  <input type="date" name="planned_date" class="input" value="<%= current.planned_date || '' %>" />
+</label>
+
+<label>
+  <span><%= config.referenceLabel %></span>
+  <input type="text" name="reference" class="input" value="<%= current.reference || '' %>" />
+</label>
+
+<label>
+  <span>Status</span>
+  <select name="status" class="input" required>
+    <% statuses.forEach((status) => { %>
+      <option value="<%= status %>" <%= (current.status || 'Open') === status ? 'selected' : '' %>><%= status %></option>
+    <% }) %>
+  </select>
+</label>
+
+<label>
+  <span>Notes</span>
+  <input type="text" name="notes" class="input" value="<%= current.notes || '' %>" />
+</label>

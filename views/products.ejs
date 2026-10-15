@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Product</h2>
+          <div class="header-actions">
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search products..." aria-label="Search products" />
+            <button type="button" class="btn btn-primary small-btn" id="open-create-product-panel">Create</button>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="resource-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Code</th>
+                <th>Material Type</th>
+                <th>Base UOM</th>
+                <th>Material Group</th>
+                <th>Description</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% products.forEach((product) => { %>
+                <tr>
+                  <td data-label="Name"><%= product.name %></td>
+                  <td data-label="Code"><%= product.code %></td>
+                  <td data-label="Material Type"><%= product.material_type || '—' %></td>
+                  <td data-label="Base UOM"><%= product.base_uom || '—' %></td>
+                  <td data-label="Material Group"><%= product.material_group || '—' %></td>
+                  <td data-label="Description"><%= product.description || '—' %></td>
+                  <td data-label="Status">
+                    <span class="status-badge <%= product.is_active ? 'active' : 'inactive' %>">
+                      <%= product.is_active ? 'Active' : 'Inactive' %>
+                    </span>
+                  </td>
+                  <td data-label="Actions">
+                    <div class="table-action-buttons icon-only-actions">
+                      <button type="button" class="icon-btn edit-product-btn" data-id="<%= product.id %>" data-code="<%= product.code %>" data-name="<%= product.name %>" data-material-type="<%= product.material_type || '' %>" data-base-uom="<%= product.base_uom || '' %>" data-material-group="<%= product.material_group || '' %>" data-description="<%= product.description || '' %>" title="Edit" aria-label="Edit product">
+                        ✏️
+                      </button>
+                      <button type="submit" form="delete-product-form-<%= product.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this product?');" title="Delete" aria-label="Delete product">
+                        🗑️
+                      </button>
+                      <form id="delete-product-form-<%= product.id %>" action="/products/<%= product.id %>/delete" method="post" style="display:none;"></form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="product-panel-backdrop" class="resource-panel-backdrop hidden"></div>
+    <aside id="product-panel" class="resource-panel" aria-label="Product form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3 id="product-panel-title">Create product</h3>
+        <button type="button" class="close-panel-btn" id="close-product-panel" aria-label="Close">×</button>
+      </div>
+
+      <form id="product-panel-form" action="/products" method="post" class="resource-panel-form">
+        <input type="hidden" name="mode" id="product-mode" value="create" />
+
+        <label>
+          <span>Code</span>
+          <input type="text" id="product-code" name="code" class="input" placeholder="SAP material number, e.g. 100000123" required />
+        </label>
+
+        <label>
+          <span>Name</span>
+          <input type="text" id="product-name" name="name" class="input" placeholder="Material description" required />
+        </label>
+
+        <label>
+          <span>Material Type</span>
+          <input type="text" id="product-material-type" name="material_type" class="input" placeholder="FERT, ROH, HALB, HAWA..." />
+        </label>
+
+        <label>
+          <span>Base UOM</span>
+          <input type="text" id="product-base-uom" name="base_uom" class="input" placeholder="EA, KG, L..." />
+        </label>
+
+        <label>
+          <span>Material Group</span>
+          <input type="text" id="product-material-group" name="material_group" class="input" placeholder="Material group" />
+        </label>
+
+        <label>
+          <span>Description</span>
+          <input type="text" id="product-description" name="description" class="input" placeholder="Additional notes" />
+        </label>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" id="cancel-product-panel">Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <script>
+      const productPanel = document.getElementById('product-panel');
+      const productBackdrop = document.getElementById('product-panel-backdrop');
+      const productPanelForm = document.getElementById('product-panel-form');
+      const productPanelTitle = document.getElementById('product-panel-title');
+      const productMode = document.getElementById('product-mode');
+      const productCode = document.getElementById('product-code');
+      const productName = document.getElementById('product-name');
+      const productMaterialType = document.getElementById('product-material-type');
+      const productBaseUom = document.getElementById('product-base-uom');
+      const productMaterialGroup = document.getElementById('product-material-group');
+      const productDescription = document.getElementById('product-description');
+
+      function openProductPanel({ mode, code = '', name = '', materialType = '', baseUom = '', materialGroup = '', description = '' }) {
+        productMode.value = mode;
+        productPanelTitle.textContent = mode === 'edit' ? 'Edit product' : 'Create product';
+        productCode.value = code;
+        productName.value = name;
+        productMaterialType.value = materialType;
+        productBaseUom.value = baseUom;
+        productMaterialGroup.value = materialGroup;
+        productDescription.value = description;
+
+        const isEdit = mode === 'edit';
+        productCode.disabled = isEdit;
+        productCode.readOnly = isEdit;
+        productCode.required = !isEdit;
+
+        if (mode === 'edit') {
+          productPanelForm.action = '/products/' + productPanel.dataset.productId;
+        } else {
+          productPanelForm.action = '/products';
+        }
+
+        productPanel.classList.add('open');
+        productBackdrop.classList.remove('hidden');
+        productPanel.setAttribute('aria-hidden', 'false');
+      }
+
+      function closeProductPanel() {
+        productPanel.classList.remove('open');
+        productBackdrop.classList.add('hidden');
+        productPanel.setAttribute('aria-hidden', 'true');
+      }
+
+      document.getElementById('open-create-product-panel').addEventListener('click', () => {
+        productPanel.dataset.productId = '';
+        openProductPanel({ mode: 'create' });
+      });
+
+      document.getElementById('close-product-panel').addEventListener('click', closeProductPanel);
+      document.getElementById('cancel-product-panel').addEventListener('click', closeProductPanel);
+      productBackdrop.addEventListener('click', closeProductPanel);
+
+      document.querySelectorAll('.edit-product-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+          productPanel.dataset.productId = button.dataset.id;
+          openProductPanel({
+            mode: 'edit',
+            code: button.dataset.code,
+            name: button.dataset.name,
+            materialType: button.dataset.materialType,
+            baseUom: button.dataset.baseUom,
+            materialGroup: button.dataset.materialGroup,
+            description: button.dataset.description
+          });
+        });
+      });
+    </script>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

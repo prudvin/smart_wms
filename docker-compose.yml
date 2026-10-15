@@ -1,0 +1,36 @@
+version: '3.9'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: smartwms-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: smart_wms
+      MYSQL_USER: smartwms_user
+      MYSQL_PASSWORD: smartwms_password
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+  app:
+    build: .
+    container_name: smartwms-app
+    restart: unless-stopped
+    depends_on:
+      - mysql
+    environment:
+      PORT: 3000
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: smartwms_user
+      DB_PASSWORD: smartwms_password
+      DB_NAME: smart_wms
+      SESSION_SECRET: smartwms_super_secret_2026
+    ports:
+      - "3000:3000"
+
+volumes:
+  mysql_data:

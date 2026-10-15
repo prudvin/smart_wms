@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <p class="breadcrumb" style="margin-top: 12px;"><a href="/transactions">← Transactions</a></p>
+
+      <section class="panel">
+        <div class="section-header-row">
+          <h2><%= option.title %></h2>
+          <div class="header-actions current-warehouse">
+            <span class="muted-text">Warehouse:</span>
+            <strong><%= warehouse.code %> — <%= warehouse.name %></strong>
+          </div>
+        </div>
+        <p class="muted-text"><%= option.description %></p>
+
+        <% if (!resources.length) { %>
+          <p class="muted-text">There are no locations to count in <%= warehouse.code %>. Ask an administrator to set up a resource whose category allows inventory.</p>
+        <% } else if (!products.length) { %>
+          <p class="muted-text">There are no active products to count. Ask an administrator to set up products first.</p>
+        <% } else { %>
+          <div id="count-alert"></div>
+
+          <div class="filter-bar" style="align-items: flex-start;">
+            <label>
+              <span>Bin — scan a barcode or pick from the list</span>
+              <input type="text" id="bin-input" class="input" list="bin-options" placeholder="Scan or select bin..." autocomplete="off" autofocus />
+              <datalist id="bin-options"></datalist>
+              <span class="muted-text" id="bin-description"></span>
+            </label>
+
+            <label>
+              <span>Product — scan a barcode or pick from the list</span>
+              <input type="text" id="product-input" class="input" list="product-options" placeholder="Scan or select product..." autocomplete="off" />
+              <datalist id="product-options"></datalist>
+              <span class="muted-text" id="product-description"></span>
+            </label>
+
+            <label>
+              <span>Quantity</span>
+              <input type="number" id="count-quantity" class="input" min="0" step="any" inputmode="decimal" />
+              <% if (!option.blind) { %>
+                <span class="muted-text" id="current-quantity"></span>
+              <% } %>
+            </label>
+
+            <button type="button" class="btn btn-primary small-btn" id="submit-count-btn" hidden>Submit</button>
+          </div>
+
+          <script>
+            (function () {
+              // A single field per entity: typing (or a barcode scanner typing
+              // for you) and the native datalist dropdown both land in the same
+              // input. Matching tries the raw code first (what a scanner sends),
+              // then the full "CODE — Name" label (what picking from the
+              // dropdown fills in).
+              const bins = <%- JSON.stringify(resources.map((r) => ({ id: r.id, code: r.code, label: `${r.code} — ${r.name}`, description: r.description || '' }))).replace(/</g, '\\u003c') %>;
+              const products = <%- JSON.stringify(products.map((p) => ({ id: p.id, code: p.code, label: `${p.code} — ${p.name}`, description: p.description || '', uom: p.base_uom || '' }))).replace(/</g, '\\u003c') %>;
+              const defaultResourceId = <%- JSON.stringify(defaultResourceId) %>;
+              // Empty (and never requested) for a blind count — see the server
+              // route, which skips the inventory query entirely in that case.
+              const inventoryMap = <%- JSON.stringify(inventoryMap).replace(/</g, '\\u003c') %>;
+
+              const binInput = document.getElementById('bin-input');
+              const binOptions = document.getElementById('bin-options');
+              const binDescription = document.getElementById('bin-description');
+              const productInput = document.getElementById('product-input');
+              const productOptions = document.getElementById('product-options');
+              const productDescription = document.getElementById('product-description');
+              const quantityInput = document.getElementById('count-quantity');
+              const currentQuantityEl = document.getElementById('current-quantity');
+              const submitBtn = document.getElementById('submit-count-btn');
+              const alertBox = document.getElementById('count-alert');
+
+              let selectedBin = null;
+              let selectedProduct = null;
+
+              function populateDatalist(datalist, items) {
+                datalist.innerHTML = items.map((item) => '<option value="' + item.label.replace(/"/g, '&quot;') + '"></option>').join('');
+              }
+              populateDatalist(binOptions, bins);
+              populateDatalist(productOptions, products);
+
+              function resolve(value, items) {
+                const raw = value.trim().toLowerCase();
+                if (!raw) return null;
+                return items.find((item) => item.code.toLowerCase() === raw) ||
+                       items.find((item) => item.label.toLowerCase() === raw) ||
+                       null;
+              }
+
+              function showAlert(kind, message) {
+                alertBox.innerHTML = '<div class="alert alert-' + kind + '">' + message + '</div>';
+              }
+              function clearAlert() {
+                alertBox.innerHTML = '';
+              }
+
+              function quantityIsValid() {
+                return quantityInput.value !== '' && Number.isFinite(Number(quantityInput.value)) && Number(quantityInput.value) >= 0;
+              }
+              function updateSubmitVisibility() {
+                submitBtn.hidden = !(selectedBin && selectedProduct && quantityIsValid());
+              }
+
+              // Not shown at all for a blind count (currentQuantityEl is null
+              // there, since the server never rendered it).
+              function updateCurrentQuantity() {
+                if (!currentQuantityEl) return;
+                if (!selectedBin || !selectedProduct) {
+                  currentQuantityEl.textContent = '';
+                  return;
+                }
+                const entry = inventoryMap[selectedBin.id + '_' + selectedProduct.id];
+                const quantity = entry ? entry.quantity : 0;
+                const uom = (entry && entry.uom) || selectedProduct.uom || '';
+                currentQuantityEl.textContent = 'Current quantity: ' + quantity + (uom ? ' ' + uom : '');
+              }
+
+              function handleBinInput() {
+                const match = resolve(binInput.value, bins);
+                selectedBin = match;
+                binDescription.textContent = match ? (match.description || 'No description.') : '';
+                updateCurrentQuantity();
+                updateSubmitVisibility();
+              }
+              function handleProductInput() {
+                const match = resolve(productInput.value, products);
+                selectedProduct = match;
+                if (match) {
+                  const description = match.description || 'No description.';
+                  const uom = match.uom ? ' · UoM: ' + match.uom : '';
+                  productDescription.textContent = description + uom;
+                } else {
+                  productDescription.textContent = '';
+                }
+                updateCurrentQuantity();
+                updateSubmitVisibility();
+              }
+
+              binInput.addEventListener('input', handleBinInput);
+              productInput.addEventListener('input', handleProductInput);
+
+              // A barcode scanner types the code then sends Enter — resolve
+              // right away and jump to the next field (a manual dropdown pick
+              // already resolves via the 'input' handler above).
+              binInput.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                handleBinInput();
+                if (selectedBin) productInput.focus();
+              });
+              productInput.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                handleProductInput();
+                if (selectedProduct) quantityInput.focus();
+              });
+
+              quantityInput.addEventListener('input', updateSubmitVisibility);
+
+              // Pre-fill the bin last used this session as a convenience default.
+              if (defaultResourceId) {
+                const match = bins.find((bin) => bin.id === defaultResourceId);
+                if (match) {
+                  binInput.value = match.label;
+                  handleBinInput();
+                }
+              }
+
+              submitBtn.addEventListener('click', async () => {
+                submitBtn.disabled = true;
+                clearAlert();
+                try {
+                  const res = await fetch('<%= basePath %>', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      resource_id: selectedBin.id,
+                      product_id: selectedProduct.id,
+                      counted_quantity: quantityInput.value
+                    })
+                  });
+                  const data = await res.json();
+                  if (!res.ok || !data.ok) {
+                    showAlert('error', data.error || 'Unable to submit the count.');
+                    submitBtn.disabled = false;
+                    return;
+                  }
+                  showAlert('success', data.message);
+                  // Keep the "current quantity" map in sync so re-scanning the
+                  // same bin+product right away reflects what was just posted.
+                  inventoryMap[selectedBin.id + '_' + selectedProduct.id] = {
+                    quantity: Number(quantityInput.value),
+                    uom: selectedProduct.uom || ''
+                  };
+                  // Ready for the next product in the same bin — scanning or
+                  // picking a different bin simply overrides it for the next one.
+                  productInput.value = '';
+                  selectedProduct = null;
+                  productDescription.textContent = '';
+                  quantityInput.value = '';
+                  updateCurrentQuantity();
+                  updateSubmitVisibility();
+                  submitBtn.disabled = false;
+                  productInput.focus();
+                } catch (error) {
+                  showAlert('error', 'Unable to submit the count.');
+                  submitBtn.disabled = false;
+                }
+              });
+
+              updateSubmitVisibility();
+            })();
+          </script>
+        <% } %>
+      </section>
+    </main>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

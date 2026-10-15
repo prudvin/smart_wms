@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>User</h2>
+          <button type="button" class="btn btn-primary small-btn" id="open-create-user-panel">Create</button>
+        </div>
+        <div class="table-wrapper">
+          <table class="resource-table">
+            <thead>
+              <tr>
+                <th>Full Name</th>
+                <th>Username</th>
+                <th>Roles</th>
+                <th>Warehouses</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% users.forEach((account) => { %>
+                <tr>
+                  <td data-label="Full Name"><%= account.full_name %></td>
+                  <td data-label="Username"><%= account.username %></td>
+                  <td data-label="Roles">
+                    <% const accountRoles = Array.isArray(account.roleList) ? account.roleList : []; %>
+                    <% if (accountRoles.length) { %>
+                      <div class="inline-action-list">
+                        <% accountRoles.forEach((role) => { %>
+                          <span class="action-chip"><%= role %></span>
+                        <% }) %>
+                      </div>
+                    <% } else { %>
+                      <span class="muted-text">—</span>
+                    <% } %>
+                  </td>
+                  <td data-label="Warehouses">
+                    <% if (account.all_warehouses) { %>
+                      <span class="action-chip">All warehouses</span>
+                    <% } else if (account.warehouseCodes.length) { %>
+                      <div class="inline-action-list">
+                        <% account.warehouseCodes.forEach((code) => { %>
+                          <span class="action-chip"><%= code %></span>
+                        <% }) %>
+                      </div>
+                    <% } else { %>
+                      <span class="muted-text">None</span>
+                    <% } %>
+                  </td>
+                  <td data-label="Status">
+                    <span class="status-badge <%= account.is_active ? 'active' : 'inactive' %>">
+                      <%= account.is_active ? 'Active' : 'Inactive' %>
+                    </span>
+                  </td>
+                  <td data-label="Actions">
+                    <div class="table-action-buttons icon-only-actions">
+                      <button type="button" class="icon-btn edit-resource-btn" data-id="<%= account.id %>" data-full-name="<%= account.full_name %>" data-username="<%= account.username %>" data-roles="<%= (account.roleList || []).join(',') %>" data-all-warehouses="<%= account.all_warehouses ? '1' : '0' %>" data-warehouse-ids="<%= account.warehouseIds.join(',') %>" data-primary="<%= account.username === 'superuser' ? '1' : '0' %>" title="Edit" aria-label="Edit user">
+                        ✏️
+                      </button>
+                      <button type="submit" form="delete-user-form-<%= account.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this user?');" title="Delete" aria-label="Delete user">
+                        🗑️
+                      </button>
+                      <form id="delete-user-form-<%= account.id %>" action="/users/<%= account.id %>/delete" method="post" style="display:none;"></form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="resource-panel-backdrop" class="resource-panel-backdrop hidden"></div>
+    <aside id="resource-panel" class="resource-panel" aria-label="User form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3 id="resource-panel-title">Create user</h3>
+        <button type="button" class="close-panel-btn" id="close-resource-panel" aria-label="Close">×</button>
+      </div>
+
+      <form id="user-panel-form" action="/users" method="post" class="resource-panel-form">
+        <input type="hidden" name="mode" id="user-mode" value="create" />
+
+        <label>
+          <span>Full name</span>
+          <input type="text" id="user-full-name" name="full_name" class="input" placeholder="Jane Smith" required />
+        </label>
+
+        <label>
+          <span>Username</span>
+          <input type="text" id="user-username" name="username" class="input" placeholder="janesmith" required />
+        </label>
+
+        <label>
+          <span>Password</span>
+          <input type="password" id="user-password" name="password" class="input" placeholder="New password" />
+        </label>
+
+        <label>
+          <span>Roles</span>
+          <div class="checkbox-group">
+            <% availableRoles.forEach((role) => { %>
+              <label class="checkbox-option">
+                <input type="checkbox" name="roles" value="<%= role %>" />
+                <span><%= role %></span>
+              </label>
+            <% }) %>
+          </div>
+        </label>
+
+        <fieldset class="warehouse-access" id="warehouse-access">
+          <legend>Warehouses</legend>
+          <label class="checkbox-option all-warehouses-option">
+            <input type="checkbox" name="all_warehouses" value="1" id="user-all-warehouses" />
+            <span>All warehouses, including ones added later</span>
+          </label>
+          <div class="checkbox-group" id="user-warehouse-list">
+            <% warehouses.forEach((warehouse) => { %>
+              <label class="checkbox-option">
+                <input type="checkbox" name="warehouse_ids" value="<%= warehouse.id %>" />
+                <span><%= warehouse.code %> — <%= warehouse.name %><%= warehouse.is_active ? '' : ' (inactive)' %></span>
+              </label>
+            <% }) %>
+          </div>
+          <small class="muted-text" id="warehouse-access-hint">Select at least one warehouse.</small>
+        </fieldset>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" id="cancel-resource-panel">Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+
+      const userPanel = document.getElementById('resource-panel');
+      const userBackdrop = document.getElementById('resource-panel-backdrop');
+      const userPanelForm = document.getElementById('user-panel-form');
+      const userPanelTitle = document.getElementById('resource-panel-title');
+      const userMode = document.getElementById('user-mode');
+      const userFullName = document.getElementById('user-full-name');
+      const userUsername = document.getElementById('user-username');
+      const userPassword = document.getElementById('user-password');
+
+      const allWarehousesBox = document.getElementById('user-all-warehouses');
+      const warehouseBoxes = Array.from(document.querySelectorAll('#user-panel-form input[name="warehouse_ids"]'));
+      const warehouseHint = document.getElementById('warehouse-access-hint');
+
+      // "All warehouses" replaces the individual selection, so the list is disabled while it is ticked.
+      function syncWarehouseBoxes() {
+        const all = allWarehousesBox.checked;
+        warehouseBoxes.forEach((box) => { box.disabled = all; });
+        warehouseHint.textContent = all
+          ? 'The user can work in every warehouse, including new ones.'
+          : 'Select at least one warehouse.';
+      }
+
+      allWarehousesBox.addEventListener('change', syncWarehouseBoxes);
+
+      userPanelForm.addEventListener('submit', (event) => {
+        if (!allWarehousesBox.checked && !allWarehousesBox.disabled && !warehouseBoxes.some((box) => box.checked)) {
+          event.preventDefault();
+          warehouseHint.textContent = 'Select at least one warehouse, or give access to all warehouses.';
+          warehouseHint.classList.add('field-error');
+        }
+      });
+
+      function setWarehouseAccess({ allWarehouses = false, warehouseIds = [], locked = false }) {
+        allWarehousesBox.checked = allWarehouses;
+        allWarehousesBox.disabled = locked;
+        warehouseBoxes.forEach((box) => { box.checked = warehouseIds.includes(box.value); });
+        warehouseHint.classList.remove('field-error');
+        syncWarehouseBoxes();
+        if (locked) {
+          warehouseHint.textContent = 'The primary administrator always has access to every warehouse.';
+        }
+      }
+
+      function openUserPanel({ mode, fullName = '', username = '', roles = [], warehouseAccess = {} }) {
+        setWarehouseAccess(warehouseAccess);
+        userMode.value = mode;
+        userPanelTitle.textContent = mode === 'edit' ? 'Edit user' : 'Create user';
+        userFullName.value = fullName;
+        userUsername.value = username;
+        userPassword.value = '';
+        userPassword.required = mode !== 'edit';
+
+        const roleCheckboxes = document.querySelectorAll('#user-panel-form input[name="roles"]');
+        roleCheckboxes.forEach((checkbox) => {
+          checkbox.checked = roles.includes(checkbox.value);
+        });
+
+        if (mode === 'edit') {
+          userPanelForm.action = '/users/' + userPanel.dataset.userId;
+        } else {
+          userPanelForm.action = '/users';
+        }
+
+        userPanel.classList.add('open');
+        userBackdrop.classList.remove('hidden');
+        userPanel.setAttribute('aria-hidden', 'false');
+      }
+
+      function closeUserPanel() {
+        userPanel.classList.remove('open');
+        userBackdrop.classList.add('hidden');
+        userPanel.setAttribute('aria-hidden', 'true');
+      }
+
+      document.getElementById('open-create-user-panel').addEventListener('click', () => {
+        userPanel.dataset.userId = '';
+        openUserPanel({ mode: 'create' });
+      });
+
+      document.getElementById('close-resource-panel').addEventListener('click', closeUserPanel);
+      document.getElementById('cancel-resource-panel').addEventListener('click', closeUserPanel);
+      userBackdrop.addEventListener('click', closeUserPanel);
+
+      document.querySelectorAll('.edit-resource-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+          userPanel.dataset.userId = button.dataset.id;
+          openUserPanel({
+            mode: 'edit',
+            fullName: button.dataset.fullName,
+            username: button.dataset.username,
+            roles: (button.dataset.roles || '').split(',').filter(Boolean),
+            warehouseAccess: {
+              allWarehouses: button.dataset.allWarehouses === '1',
+              warehouseIds: (button.dataset.warehouseIds || '').split(',').filter(Boolean),
+              locked: button.dataset.primary === '1'
+            }
+          });
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

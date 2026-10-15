@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2><%= config.title %></h2>
+          <div class="header-actions">
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search <%= config.title.toLowerCase() %>..." aria-label="Search <%= config.title.toLowerCase() %>" />
+            <button type="button" class="btn btn-primary small-btn" id="open-create-order-panel">Create</button>
+          </div>
+        </div>
+        <% const hasFilters = Boolean(filters.status || filters.plannedFrom || filters.plannedTo); %>
+        <form class="filter-bar" method="get" action="<%= config.basePath %>">
+          <label>
+            <span>Status</span>
+            <select name="status" class="input" onchange="this.form.submit()">
+              <option value="">All statuses</option>
+              <% statuses.forEach((status) => { %>
+                <option value="<%= status %>" <%= filters.status === status ? 'selected' : '' %>><%= status %></option>
+              <% }) %>
+            </select>
+          </label>
+          <label>
+            <span><%= config.plannedDateLabel %> from</span>
+            <input type="date" name="planned_from" class="input" value="<%= filters.plannedFrom %>" max="<%= filters.plannedTo %>" />
+          </label>
+          <label>
+            <span>to</span>
+            <input type="date" name="planned_to" class="input" value="<%= filters.plannedTo %>" min="<%= filters.plannedFrom %>" />
+          </label>
+          <button type="submit" class="btn btn-secondary small-btn">Apply</button>
+          <% if (hasFilters) { %>
+            <a class="filter-clear" href="<%= config.basePath %>">Clear filters</a>
+          <% } %>
+          <span class="filter-count muted-text"><%= orders.length %> <%= orders.length === 1 ? 'document' : 'documents' %></span>
+        </form>
+        <div class="table-wrapper">
+          <table class="resource-table" data-sortable>
+            <thead>
+              <tr>
+                <th data-sort="text"><%= config.documentLabel %></th>
+                <th data-sort="text"><%= config.partnerLabel %></th>
+                <th data-sort="text">Warehouse</th>
+                <th data-sort="text">Document Date</th>
+                <th data-sort="text"><%= config.plannedDateLabel %></th>
+                <th data-sort="number">Items</th>
+                <th data-sort="number">Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% orders.forEach((order) => { %>
+                <tr>
+                  <td data-label="<%= config.documentLabel %>"><a href="<%= config.basePath %>/<%= order.id %>"><%= order.document_number %></a></td>
+                  <td data-label="<%= config.partnerLabel %>" data-sort-value="<%= order.partner_name || '' %>"><%= order.partner_name ? order.partner_code + ' — ' + order.partner_name : '—' %></td>
+                  <td data-label="Warehouse" data-sort-value="<%= order.warehouse_code || '' %>"><%= order.warehouse_code || '—' %></td>
+                  <td data-label="Document Date" data-sort-value="<%= order.document_date || '' %>"><%= order.document_date || '—' %></td>
+                  <td data-label="<%= config.plannedDateLabel %>" data-sort-value="<%= order.planned_date || '' %>"><%= order.planned_date || '—' %></td>
+                  <td data-label="Items"><%= order.item_count %></td>
+                  <%# Status sorts in workflow order (Open → Cancelled), not alphabetically. %>
+                  <td data-label="Status" data-sort-value="<%= statuses.indexOf(order.status) %>">
+                    <span class="status-badge order-status-<%= order.status.toLowerCase().replace(/\s+/g, '-') %>"><%= order.status %></span>
+                  </td>
+                  <td data-label="Actions">
+                    <div class="table-action-buttons icon-only-actions">
+                      <a class="icon-btn" href="<%= config.basePath %>/<%= order.id %>" title="Open" aria-label="Open <%= config.singular.toLowerCase() %>">📄</a>
+                      <button type="submit" form="delete-order-form-<%= order.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this <%= config.singular.toLowerCase() %> and all its items?');" title="Delete" aria-label="Delete <%= config.singular.toLowerCase() %>">
+                        🗑️
+                      </button>
+                      <form id="delete-order-form-<%= order.id %>" action="<%= config.basePath %>/<%= order.id %>/delete" method="post" style="display:none;"></form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+              <% if (!orders.length) { %>
+                <tr class="empty-row"><td colspan="8" class="muted-text"><%= hasFilters ? 'No ' + config.title.toLowerCase() + ' match these filters.' : 'No ' + config.title.toLowerCase() + ' yet.' %></td></tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="order-panel-backdrop" class="resource-panel-backdrop hidden"></div>
+    <aside id="order-panel" class="resource-panel" aria-label="<%= config.singular %> form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3>Create <%= config.singular.toLowerCase() %></h3>
+        <button type="button" class="close-panel-btn" id="close-order-panel" aria-label="Close">×</button>
+      </div>
+
+      <form action="<%= config.basePath %>" method="post" class="resource-panel-form">
+        <%- include('partials/order_header_form', { order: null }) %>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save and add items</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" id="cancel-order-panel">Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <script>
+      (function () {
+        const panel = document.getElementById('order-panel');
+        const backdrop = document.getElementById('order-panel-backdrop');
+
+        function setPanelOpen(open) {
+          panel.classList.toggle('open', open);
+          backdrop.classList.toggle('hidden', !open);
+          panel.setAttribute('aria-hidden', String(!open));
+        }
+
+        document.getElementById('open-create-order-panel').addEventListener('click', () => setPanelOpen(true));
+        document.getElementById('close-order-panel').addEventListener('click', () => setPanelOpen(false));
+        document.getElementById('cancel-order-panel').addEventListener('click', () => setPanelOpen(false));
+        backdrop.addEventListener('click', () => setPanelOpen(false));
+      })();
+    </script>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/table-sort.js"></script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

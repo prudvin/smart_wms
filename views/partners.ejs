@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Partner</h2>
+          <div class="header-actions">
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search partners..." aria-label="Search partners" />
+            <button type="button" class="btn btn-primary small-btn" id="open-create-partner-panel">Create</button>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="resource-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Code</th>
+                <th>Partner Type</th>
+                <th>City</th>
+                <th>Country</th>
+                <th>Phone</th>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% partners.forEach((partner) => { %>
+                <tr>
+                  <td data-label="Name"><%= partner.name %></td>
+                  <td data-label="Code"><%= partner.code %></td>
+                  <td data-label="Partner Type"><%= partner.partner_type || '—' %></td>
+                  <td data-label="City"><%= partner.city || '—' %></td>
+                  <td data-label="Country"><%= partner.country || '—' %></td>
+                  <td data-label="Phone"><%= partner.phone || '—' %></td>
+                  <td data-label="Email"><%= partner.email || '—' %></td>
+                  <td data-label="Status">
+                    <span class="status-badge <%= partner.is_active ? 'active' : 'inactive' %>">
+                      <%= partner.is_active ? 'Active' : 'Inactive' %>
+                    </span>
+                  </td>
+                  <td data-label="Actions">
+                    <div class="table-action-buttons icon-only-actions">
+                      <button type="button" class="icon-btn edit-partner-btn" data-id="<%= partner.id %>" data-code="<%= partner.code %>" data-name="<%= partner.name %>" data-partner-type="<%= partner.partner_type || '' %>" data-address="<%= partner.address || '' %>" data-city="<%= partner.city || '' %>" data-postal-code="<%= partner.postal_code || '' %>" data-country="<%= partner.country || '' %>" data-phone="<%= partner.phone || '' %>" data-email="<%= partner.email || '' %>" data-tax-number="<%= partner.tax_number || '' %>" title="Edit" aria-label="Edit partner">
+                        ✏️
+                      </button>
+                      <button type="submit" form="delete-partner-form-<%= partner.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this partner?');" title="Delete" aria-label="Delete partner">
+                        🗑️
+                      </button>
+                      <form id="delete-partner-form-<%= partner.id %>" action="/partners/<%= partner.id %>/delete" method="post" style="display:none;"></form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="partner-panel-backdrop" class="resource-panel-backdrop hidden"></div>
+    <aside id="partner-panel" class="resource-panel" aria-label="Partner form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3 id="partner-panel-title">Create partner</h3>
+        <button type="button" class="close-panel-btn" id="close-partner-panel" aria-label="Close">×</button>
+      </div>
+
+      <form id="partner-panel-form" action="/partners" method="post" class="resource-panel-form">
+        <input type="hidden" name="mode" id="partner-mode" value="create" />
+
+        <label>
+          <span>Code</span>
+          <input type="text" id="partner-code" name="code" class="input" placeholder="SAP business partner number, e.g. 1000045" required />
+        </label>
+
+        <label>
+          <span>Name</span>
+          <input type="text" id="partner-name" name="name" class="input" placeholder="Partner name" required />
+        </label>
+
+        <label>
+          <span>Partner Type</span>
+          <select id="partner-type" name="partner_type" class="input" required>
+            <% partnerTypes.forEach((type) => { %>
+              <option value="<%= type %>"><%= type %></option>
+            <% }) %>
+          </select>
+        </label>
+
+        <label>
+          <span>Address</span>
+          <input type="text" id="partner-address" name="address" class="input" placeholder="Street and house number" />
+        </label>
+
+        <label>
+          <span>City</span>
+          <input type="text" id="partner-city" name="city" class="input" placeholder="City" />
+        </label>
+
+        <label>
+          <span>Postal Code</span>
+          <input type="text" id="partner-postal-code" name="postal_code" class="input" placeholder="Postal code" />
+        </label>
+
+        <label>
+          <span>Country</span>
+          <input type="text" id="partner-country" name="country" class="input" placeholder="IN, US, DE..." maxlength="3" />
+        </label>
+
+        <label>
+          <span>Phone</span>
+          <input type="tel" id="partner-phone" name="phone" class="input" placeholder="Phone number" />
+        </label>
+
+        <label>
+          <span>Email</span>
+          <input type="email" id="partner-email" name="email" class="input" placeholder="name@example.com" />
+        </label>
+
+        <label>
+          <span>Tax Number</span>
+          <input type="text" id="partner-tax-number" name="tax_number" class="input" placeholder="GSTIN / VAT number" />
+        </label>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" id="cancel-partner-panel">Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <script>
+      const partnerPanel = document.getElementById('partner-panel');
+      const partnerBackdrop = document.getElementById('partner-panel-backdrop');
+      const partnerPanelForm = document.getElementById('partner-panel-form');
+      const partnerPanelTitle = document.getElementById('partner-panel-title');
+      const partnerMode = document.getElementById('partner-mode');
+      const partnerCode = document.getElementById('partner-code');
+      const partnerFields = {
+        name: document.getElementById('partner-name'),
+        partnerType: document.getElementById('partner-type'),
+        address: document.getElementById('partner-address'),
+        city: document.getElementById('partner-city'),
+        postalCode: document.getElementById('partner-postal-code'),
+        country: document.getElementById('partner-country'),
+        phone: document.getElementById('partner-phone'),
+        email: document.getElementById('partner-email'),
+        taxNumber: document.getElementById('partner-tax-number')
+      };
+
+      function openPartnerPanel(mode, values = {}) {
+        partnerMode.value = mode;
+        partnerPanelTitle.textContent = mode === 'edit' ? 'Edit partner' : 'Create partner';
+        partnerCode.value = values.code || '';
+        Object.entries(partnerFields).forEach(([key, input]) => {
+          input.value = values[key] || '';
+        });
+        if (!partnerFields.partnerType.value) {
+          partnerFields.partnerType.selectedIndex = 0;
+        }
+
+        const isEdit = mode === 'edit';
+        partnerCode.disabled = isEdit;
+        partnerCode.readOnly = isEdit;
+        partnerCode.required = !isEdit;
+
+        partnerPanelForm.action = isEdit ? '/partners/' + partnerPanel.dataset.partnerId : '/partners';
+
+        partnerPanel.classList.add('open');
+        partnerBackdrop.classList.remove('hidden');
+        partnerPanel.setAttribute('aria-hidden', 'false');
+      }
+
+      function closePartnerPanel() {
+        partnerPanel.classList.remove('open');
+        partnerBackdrop.classList.add('hidden');
+        partnerPanel.setAttribute('aria-hidden', 'true');
+      }
+
+      document.getElementById('open-create-partner-panel').addEventListener('click', () => {
+        partnerPanel.dataset.partnerId = '';
+        openPartnerPanel('create');
+      });
+
+      document.getElementById('close-partner-panel').addEventListener('click', closePartnerPanel);
+      document.getElementById('cancel-partner-panel').addEventListener('click', closePartnerPanel);
+      partnerBackdrop.addEventListener('click', closePartnerPanel);
+
+      document.querySelectorAll('.edit-partner-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+          partnerPanel.dataset.partnerId = button.dataset.id;
+          openPartnerPanel('edit', button.dataset);
+        });
+      });
+    </script>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

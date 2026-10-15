@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success" style="margin-top: 12px;"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error" style="margin-top: 12px;"><%= errorMessage %></div>
+      <% } %>
+
+      <p class="breadcrumb" style="margin-top: 12px;"><a href="/transactions">← Transactions</a></p>
+
+      <section class="panel">
+        <div class="section-header-row">
+          <h2><%= option.title %> <%= count.number %></h2>
+          <div class="header-actions">
+            <span class="status-badge order-status-open"><%= count.status %></span>
+            <a class="btn btn-primary small-btn" href="/transactions/<%= option.slug %>">New count</a>
+          </div>
+        </div>
+        <dl class="order-header-grid">
+          <div><dt>Warehouse</dt><dd><%= count.warehouse_code ? count.warehouse_code + ' — ' + count.warehouse_name : '—' %></dd></div>
+          <div><dt>Location</dt><dd><%= count.resource_code ? count.resource_code + ' — ' + count.resource_name : '—' %></dd></div>
+          <div><dt>Counted By</dt><dd><%= count.counted_by_name || '—' %></dd></div>
+          <div><dt>Submitted</dt><dd><%= count.created_at %></dd></div>
+          <div><dt>Notes</dt><dd><%= count.notes || '—' %></dd></div>
+        </dl>
+      </section>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Counted items</h2>
+        </div>
+        <% if (items.length) { %>
+          <div class="table-wrapper">
+            <table class="resource-table" data-sortable>
+              <thead>
+                <tr>
+                  <th data-sort="text">Product</th>
+                  <th data-sort="text">Description</th>
+                  <th data-sort="text">Batch</th>
+                  <th data-sort="text">UoM</th>
+                  <% if (showSystemQuantities) { %><th data-sort="number">System Qty</th><% } %>
+                  <th data-sort="number">Counted Qty</th>
+                  <% if (showSystemQuantities) { %><th data-sort="number">Variance</th><% } %>
+                </tr>
+              </thead>
+              <tbody>
+                <% items.forEach((item) => { %>
+                  <% const variance = item.counted_quantity - item.system_quantity; %>
+                  <tr>
+                    <td data-label="Product"><%= item.product_code || '—' %></td>
+                    <td data-label="Description"><%= item.product_name || '—' %></td>
+                    <td data-label="Batch"><%= item.batch || '—' %></td>
+                    <td data-label="UoM"><%= item.uom || '—' %></td>
+                    <% if (showSystemQuantities) { %><td data-label="System Qty"><%= item.system_quantity %></td><% } %>
+                    <td data-label="Counted Qty"><%= item.counted_quantity %></td>
+                    <% if (showSystemQuantities) { %>
+                      <td data-label="Variance" data-sort-value="<%= variance %>" class="<%= variance > 0 ? 'variance-over' : variance < 0 ? 'variance-under' : '' %>"><%= variance > 0 ? '+' : '' %><%= Number(variance.toFixed(3)) %></td>
+                    <% } %>
+                  </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          </div>
+        <% } else { %>
+          <p class="muted-text">The location was confirmed empty.</p>
+        <% } %>
+        <p class="muted-text count-hint" style="margin-top: 8px;">Stock was updated to match this count at the time it was submitted.</p>
+      </section>
+    </main>
+
+    <script src="/js/table-sort.js"></script>
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

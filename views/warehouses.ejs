@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Warehouse</h2>
+          <div class="header-actions">
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search warehouses..." aria-label="Search warehouses" />
+            <button type="button" class="btn btn-primary small-btn" id="open-create-warehouse-panel">Create</button>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="resource-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Code</th>
+                <th>Description</th>
+                <th>Address</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% warehouses.forEach((warehouse) => { %>
+                <tr>
+                  <td data-label="Name"><%= warehouse.name %></td>
+                  <td data-label="Code"><%= warehouse.code %></td>
+                  <td data-label="Description"><%= warehouse.description || '—' %></td>
+                  <td data-label="Address"><%= warehouse.address || '—' %></td>
+                  <td data-label="Status">
+                    <span class="status-badge <%= warehouse.is_active ? 'active' : 'inactive' %>">
+                      <%= warehouse.is_active ? 'Active' : 'Inactive' %>
+                    </span>
+                  </td>
+                  <td data-label="Actions">
+                    <div class="table-action-buttons icon-only-actions">
+                      <button type="button" class="icon-btn edit-warehouse-btn" data-id="<%= warehouse.id %>" data-code="<%= warehouse.code %>" data-name="<%= warehouse.name %>" data-description="<%= warehouse.description || '' %>" data-address="<%= warehouse.address || '' %>" title="Edit" aria-label="Edit warehouse">
+                        ✏️
+                      </button>
+                      <button type="submit" form="delete-warehouse-form-<%= warehouse.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this warehouse?');" title="Delete" aria-label="Delete warehouse">
+                        🗑️
+                      </button>
+                      <form id="delete-warehouse-form-<%= warehouse.id %>" action="/warehouses/<%= warehouse.id %>/delete" method="post" style="display:none;"></form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="warehouse-panel-backdrop" class="resource-panel-backdrop hidden"></div>
+    <aside id="warehouse-panel" class="resource-panel" aria-label="Warehouse form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3 id="warehouse-panel-title">Create warehouse</h3>
+        <button type="button" class="close-panel-btn" id="close-warehouse-panel" aria-label="Close">×</button>
+      </div>
+
+      <form id="warehouse-panel-form" action="/warehouses" method="post" class="resource-panel-form">
+        <input type="hidden" name="mode" id="warehouse-mode" value="create" />
+
+        <label>
+          <span>Code</span>
+          <input type="text" id="warehouse-code" name="code" class="input" placeholder="WH_MAIN" required />
+        </label>
+
+        <label>
+          <span>Name</span>
+          <input type="text" id="warehouse-name" name="name" class="input" placeholder="Main Warehouse" required />
+        </label>
+
+        <label>
+          <span>Description</span>
+          <input type="text" id="warehouse-description" name="description" class="input" placeholder="Primary distribution and storage facility" />
+        </label>
+
+        <label>
+          <span>Address</span>
+          <input type="text" id="warehouse-address" name="address" class="input" placeholder="101 Harbor Road, Dock 4, Springfield" required />
+        </label>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" id="cancel-warehouse-panel">Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <script>
+      const warehousePanel = document.getElementById('warehouse-panel');
+      const warehouseBackdrop = document.getElementById('warehouse-panel-backdrop');
+      const warehousePanelForm = document.getElementById('warehouse-panel-form');
+      const warehousePanelTitle = document.getElementById('warehouse-panel-title');
+      const warehouseMode = document.getElementById('warehouse-mode');
+      const warehouseCode = document.getElementById('warehouse-code');
+      const warehouseName = document.getElementById('warehouse-name');
+      const warehouseDescription = document.getElementById('warehouse-description');
+      const warehouseAddress = document.getElementById('warehouse-address');
+
+      function openWarehousePanel({ mode, code = '', name = '', description = '', address = '' }) {
+        warehouseMode.value = mode;
+        warehousePanelTitle.textContent = mode === 'edit' ? 'Edit warehouse' : 'Create warehouse';
+        warehouseCode.value = code;
+        warehouseName.value = name;
+        warehouseDescription.value = description;
+        warehouseAddress.value = address;
+
+        const isEdit = mode === 'edit';
+        warehouseCode.disabled = isEdit;
+        warehouseCode.readOnly = isEdit;
+        warehouseCode.required = !isEdit;
+
+        if (mode === 'edit') {
+          warehousePanelForm.action = '/warehouses/' + warehousePanel.dataset.warehouseId;
+        } else {
+          warehousePanelForm.action = '/warehouses';
+        }
+
+        warehousePanel.classList.add('open');
+        warehouseBackdrop.classList.remove('hidden');
+        warehousePanel.setAttribute('aria-hidden', 'false');
+      }
+
+      function closeWarehousePanel() {
+        warehousePanel.classList.remove('open');
+        warehouseBackdrop.classList.add('hidden');
+        warehousePanel.setAttribute('aria-hidden', 'true');
+      }
+
+      document.getElementById('open-create-warehouse-panel').addEventListener('click', () => {
+        warehousePanel.dataset.warehouseId = '';
+        openWarehousePanel({ mode: 'create' });
+      });
+
+      document.getElementById('close-warehouse-panel').addEventListener('click', closeWarehousePanel);
+      document.getElementById('cancel-warehouse-panel').addEventListener('click', closeWarehousePanel);
+      warehouseBackdrop.addEventListener('click', closeWarehousePanel);
+
+      document.querySelectorAll('.edit-warehouse-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+          warehousePanel.dataset.warehouseId = button.dataset.id;
+          openWarehousePanel({
+            mode: 'edit',
+            code: button.dataset.code,
+            name: button.dataset.name,
+            description: button.dataset.description,
+            address: button.dataset.address
+          });
+        });
+      });
+    </script>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

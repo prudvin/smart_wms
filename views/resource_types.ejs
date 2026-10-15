@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Resource type</h2>
+          <div class="header-actions">
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search resource types..." aria-label="Search resource types" />
+            <button type="button" class="btn btn-primary small-btn" id="open-create-resource-type-panel">Create</button>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="resource-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Code</th>
+                <th>Resource Category</th>
+                <th>Warehouse</th>
+                <th>Pricing Priority</th>
+                <th>Description</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% resourceTypes.forEach((resourceType) => { %>
+                <tr>
+                  <td data-label="Name"><%= resourceType.name %></td>
+                  <td data-label="Code"><%= resourceType.code %></td>
+                  <td data-label="Resource Category"><%= resourceType.resource_category_name || resourceType.resource_category_code || '—' %></td>
+                  <td data-label="Warehouse"><%= resourceType.warehouse_name || resourceType.warehouse_code || '—' %></td>
+                  <td data-label="Pricing Priority"><%= resourceType.pricing_priority %></td>
+                  <td data-label="Description"><%= resourceType.description || '—' %></td>
+                  <td data-label="Status">
+                    <span class="status-badge <%= resourceType.is_active ? 'active' : 'inactive' %>">
+                      <%= resourceType.is_active ? 'Active' : 'Inactive' %>
+                    </span>
+                  </td>
+                  <td data-label="Actions">
+                    <div class="table-action-buttons icon-only-actions">
+                      <button type="button" class="icon-btn edit-resource-btn" data-id="<%= resourceType.id %>" data-code="<%= resourceType.code %>" data-name="<%= resourceType.name %>" data-description="<%= resourceType.description || '' %>" data-priority="<%= resourceType.pricing_priority %>" data-warehouse-id="<%= resourceType.warehouse_id || '' %>" data-resource-category-id="<%= resourceType.resource_category_id %>" title="Edit" aria-label="Edit resource type">
+                        ✏️
+                      </button>
+                      <button type="submit" form="delete-resource-type-form-<%= resourceType.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this resource type?');" title="Delete" aria-label="Delete resource type">
+                        🗑️
+                      </button>
+                      <form id="delete-resource-type-form-<%= resourceType.id %>" action="/resource-types/<%= resourceType.id %>/delete" method="post" style="display:none;"></form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="resource-panel-backdrop" class="resource-panel-backdrop hidden"></div>
+    <aside id="resource-panel" class="resource-panel" aria-label="Resource type form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3 id="resource-panel-title">Create resource type</h3>
+        <button type="button" class="close-panel-btn" id="close-resource-panel" aria-label="Close">×</button>
+      </div>
+
+      <form id="resource-type-panel-form" action="/resource-types" method="post" class="resource-panel-form">
+        <input type="hidden" name="mode" id="resource-mode" value="create" />
+
+        <label>
+          <span>Code</span>
+          <input type="text" id="resource-code" name="code" class="input" required />
+        </label>
+
+        <label>
+          <span>Name</span>
+          <input type="text" id="resource-name" name="name" class="input" required />
+        </label>
+
+        <label>
+          <span>Warehouse</span>
+          <select name="warehouse_id" id="resource-warehouse-id" class="input" required>
+            <option value="">Select warehouse</option>
+            <% if (warehouses && warehouses.length) { %>
+              <% warehouses.forEach((warehouse) => { %>
+                <option value="<%= warehouse.id %>"><%= warehouse.name %> (<%= warehouse.code %>)</option>
+              <% }) %>
+            <% } %>
+          </select>
+        </label>
+
+        <label>
+          <span>Resource category</span>
+          <select name="resource_category_id" id="resource-category-id" class="input" required>
+            <option value="">Select resource category</option>
+            <% if (resourceCategories && resourceCategories.length) { %>
+              <% resourceCategories.forEach((resourceCategory) => { %>
+                <option value="<%= resourceCategory.id %>"><%= resourceCategory.name %> (<%= resourceCategory.code %>)</option>
+              <% }) %>
+            <% } %>
+          </select>
+        </label>
+
+        <label>
+          <span>Pricing priority</span>
+          <input type="number" id="resource-priority" name="pricing_priority" class="input" min="0" step="1" required />
+        </label>
+
+        <label>
+          <span>Description</span>
+          <input type="text" id="resource-description" name="description" class="input" />
+        </label>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" id="cancel-resource-panel">Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <script>
+      const resourcePanel = document.getElementById('resource-panel');
+      const resourceBackdrop = document.getElementById('resource-panel-backdrop');
+      const resourcePanelForm = document.getElementById('resource-type-panel-form');
+      const resourcePanelTitle = document.getElementById('resource-panel-title');
+      const resourceMode = document.getElementById('resource-mode');
+      const resourceCode = document.getElementById('resource-code');
+      const resourceName = document.getElementById('resource-name');
+      const resourceDescription = document.getElementById('resource-description');
+      const resourcePriority = document.getElementById('resource-priority');
+      const resourceWarehouseId = document.getElementById('resource-warehouse-id');
+      const resourceCategoryId = document.getElementById('resource-category-id');
+
+      function openResourcePanel({ mode, code = '', name = '', description = '', priority = '0', warehouseIdValue = '', resourceCategoryIdValue = '' }) {
+        resourceMode.value = mode;
+        resourcePanelTitle.textContent = mode === 'edit' ? 'Edit resource type' : 'Create resource type';
+        resourceCode.value = code;
+        resourceName.value = name;
+        resourceDescription.value = description;
+        resourcePriority.value = priority;
+        resourceWarehouseId.value = warehouseIdValue;
+        resourceCategoryId.value = resourceCategoryIdValue;
+
+        const isEdit = mode === 'edit';
+        resourceCode.disabled = isEdit;
+        resourceCode.readOnly = isEdit;
+        resourceCode.required = !isEdit;
+
+        if (mode === 'edit') {
+          resourcePanelForm.action = '/resource-types/' + resourcePanel.dataset.resourceTypeId;
+        } else {
+          resourcePanelForm.action = '/resource-types';
+        }
+
+        resourcePanel.classList.add('open');
+        resourceBackdrop.classList.remove('hidden');
+        resourcePanel.setAttribute('aria-hidden', 'false');
+      }
+
+      function closeResourcePanel() {
+        resourcePanel.classList.remove('open');
+        resourceBackdrop.classList.add('hidden');
+        resourcePanel.setAttribute('aria-hidden', 'true');
+      }
+
+      document.getElementById('open-create-resource-type-panel').addEventListener('click', () => {
+        resourcePanel.dataset.resourceTypeId = '';
+        openResourcePanel({ mode: 'create' });
+      });
+
+      document.getElementById('close-resource-panel').addEventListener('click', closeResourcePanel);
+      document.getElementById('cancel-resource-panel').addEventListener('click', closeResourcePanel);
+      resourceBackdrop.addEventListener('click', closeResourcePanel);
+
+      document.querySelectorAll('.edit-resource-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+          resourcePanel.dataset.resourceTypeId = button.dataset.id;
+          openResourcePanel({
+            mode: 'edit',
+            code: button.dataset.code,
+            name: button.dataset.name,
+            description: button.dataset.description,
+            priority: button.dataset.priority,
+            warehouseIdValue: button.dataset.warehouseId || '',
+            resourceCategoryIdValue: button.dataset.resourceCategoryId || ''
+          });
+        });
+      });
+    </script>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

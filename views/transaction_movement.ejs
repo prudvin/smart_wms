@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <p class="breadcrumb" style="margin-top: 12px;"><a href="/transactions">← Transactions</a></p>
+
+      <section class="panel">
+        <div class="section-header-row">
+          <h2><%= movementType.code %> <%= movementType.name %></h2>
+          <div class="header-actions current-warehouse">
+            <span class="muted-text">Warehouse:</span>
+            <strong><%= warehouse.code %> — <%= warehouse.name %></strong>
+          </div>
+        </div>
+        <dl class="order-header-grid">
+          <div><dt>From</dt><dd><%= movementType.source_resource_type_name || movementType.source_resource_type_code || '—' %></dd></div>
+          <div><dt>To</dt><dd><%= movementType.destination_resource_type_name || movementType.destination_resource_type_code || '—' %></dd></div>
+          <div><dt>Order Type</dt><dd><%= movementType.order_type_label || 'None' %></dd></div>
+        </dl>
+      </section>
+
+      <% if (orderConfig) { %>
+        <section class="panel" style="margin-top: 12px;">
+          <div class="section-header-row">
+            <h2><%= orderConfig.documentLabel %></h2>
+          </div>
+          <% if (orderError) { %>
+            <div class="alert alert-error"><%= orderError %></div>
+          <% } %>
+          <form class="filter-bar" method="get" action="/transactions/movements/<%= movementType.id %>">
+            <label>
+              <span><%= orderConfig.documentLabel %> number — scan a barcode or pick from the list</span>
+              <input type="text" name="document" class="input movement-document-input" list="open-orders" value="<%= order ? '' : documentNumber %>" autocomplete="off" inputmode="numeric" required <%= order ? '' : 'autofocus' %> />
+              <datalist id="open-orders">
+                <% openOrders.forEach((openOrder) => { %>
+                  <option value="<%= openOrder.document_number %>"><%= openOrder.partner_name || '' %><%= openOrder.planned_date ? ' · ' + openOrder.planned_date : '' %> · <%= openOrder.status %></option>
+                <% }) %>
+              </datalist>
+            </label>
+            <button type="submit" class="btn btn-primary small-btn"><%= order ? 'Change' : 'Continue' %></button>
+            <span class="filter-count muted-text"><%= openOrders.length %> open <%= openOrders.length === 1 ? orderConfig.documentLabel.toLowerCase() : orderConfig.documentLabel.toLowerCase().replace(/y$/, 'ie') + 's' %></span>
+          </form>
+        </section>
+
+        <% if (order) { %>
+          <section class="panel" style="margin-top: 12px;">
+            <div class="section-header-row">
+              <h2><%= orderConfig.documentLabel %> <%= order.document_number %></h2>
+              <div class="header-actions">
+                <span class="status-badge order-status-<%= order.status.toLowerCase().replace(/\s+/g, '-') %>"><%= order.status %></span>
+              </div>
+            </div>
+            <dl class="order-header-grid">
+              <div><dt><%= orderConfig.partnerLabel %></dt><dd><%= order.partner_name ? order.partner_code + ' — ' + order.partner_name : '—' %></dd></div>
+              <div><dt><%= orderConfig.plannedDateLabel %></dt><dd><%= order.planned_date || '—' %></dd></div>
+              <div><dt><%= orderConfig.referenceLabel %></dt><dd><%= order.reference || '—' %></dd></div>
+            </dl>
+
+            <div class="table-wrapper" style="margin-top: 10px;">
+              <table class="resource-table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Product</th>
+                    <th>Description</th>
+                    <th>Batch</th>
+                    <th>Ordered</th>
+                    <th><%= orderConfig.processedLabel %></th>
+                    <th>Open</th>
+                    <th>UoM</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% items.forEach((item) => { %>
+                    <% const openQuantity = Math.max(item.quantity - item.processed_quantity, 0); %>
+                    <tr class="<%= openQuantity === 0 ? 'row-done' : '' %>">
+                      <td data-label="Item"><%= item.item_number %></td>
+                      <td data-label="Product"><%= item.product_code || '—' %></td>
+                      <td data-label="Description"><%= item.product_name || '—' %></td>
+                      <td data-label="Batch"><%= item.batch || '—' %></td>
+                      <td data-label="Ordered"><%= item.quantity %></td>
+                      <td data-label="<%= orderConfig.processedLabel %>"><%= item.processed_quantity %></td>
+                      <td data-label="Open"><strong><%= Number(openQuantity.toFixed(3)) %></strong></td>
+                      <td data-label="UoM"><%= item.uom || '—' %></td>
+                    </tr>
+                  <% }) %>
+                  <% if (!items.length) { %>
+                    <tr class="empty-row"><td colspan="8" class="muted-text">This <%= orderConfig.documentLabel.toLowerCase() %> has no items.</td></tr>
+                  <% } %>
+                </tbody>
+              </table>
+            </div>
+            <p class="info-box">Posting this movement against the <%= orderConfig.documentLabel.toLowerCase() %> is not set up yet.</p>
+          </section>
+        <% } %>
+      <% } else { %>
+        <section class="panel" style="margin-top: 12px;">
+          <p class="info-box" style="margin-top: 0;">Posting this movement is not set up yet.</p>
+        </section>
+      <% } %>
+    </main>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success" style="margin-top: 12px;"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error" style="margin-top: 12px;"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2><%= showAllCounters ? 'All cycle counts' : 'My cycle counts' %></h2>
+          <div class="header-actions">
+            <label class="checkbox-option">
+              <input type="checkbox" id="variance-only-filter" checked />
+              <span>Only show variance</span>
+            </label>
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search cycle counts..." aria-label="Search cycle counts" />
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="resource-table" data-sortable>
+            <thead>
+              <tr>
+                <th data-sort="text">Count</th>
+                <th data-sort="text">Type</th>
+                <th data-sort="text">Warehouse</th>
+                <th data-sort="text">Bin</th>
+                <th data-sort="text">Product</th>
+                <th data-sort="text">UoM</th>
+                <th data-sort="number">System Qty</th>
+                <th data-sort="number">Counted Qty</th>
+                <th data-sort="number">Variance</th>
+                <% if (showAllCounters) { %><th data-sort="text">Counted By</th><% } %>
+                <th data-sort="text">Submitted</th>
+                <th data-sort="text">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% counts.forEach((count) => { %>
+                <tr
+                  data-variance-visible="<%= count.showSystemQuantity ? '1' : '0' %>"
+                  data-variance="<%= count.showSystemQuantity ? count.variance : '' %>"
+                >
+                  <td data-label="Count"><a href="/transactions/counts/<%= count.count_id %>"><%= count.number %></a></td>
+                  <td data-label="Type"><%= count.title %></td>
+                  <td data-label="Warehouse"><%= count.warehouse_code || '—' %></td>
+                  <td data-label="Bin"><%= count.resource_code || '—' %></td>
+                  <td data-label="Product"><%= count.product_code ? count.product_code + ' — ' + count.product_name : '—' %></td>
+                  <td data-label="UoM"><%= count.uom || '—' %></td>
+                  <td data-label="System Qty"><%= count.showSystemQuantity ? count.system_quantity : '—' %></td>
+                  <td data-label="Counted Qty"><%= count.counted_quantity %></td>
+                  <td
+                    data-label="Variance"
+                    data-sort-value="<%= count.showSystemQuantity ? count.variance : '' %>"
+                    class="<%= count.showSystemQuantity && count.variance > 0 ? 'variance-over' : count.showSystemQuantity && count.variance < 0 ? 'variance-under' : '' %>"
+                  ><%= count.showSystemQuantity ? (count.variance > 0 ? '+' : '') + Number(count.variance.toFixed(3)) : '—' %></td>
+                  <% if (showAllCounters) { %><td data-label="Counted By"><%= count.counted_by_name || '—' %></td><% } %>
+                  <td data-label="Submitted"><%= count.created_at %></td>
+                  <td data-label="Status"><span class="status-badge order-status-open"><%= count.status %></span></td>
+                </tr>
+              <% }) %>
+              <% if (!counts.length) { %>
+                <tr class="empty-row"><td colspan="<%= showAllCounters ? 12 : 11 %>" class="muted-text">No cycle counts have been submitted yet.</td></tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="/js/table-sort.js"></script>
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const varianceOnlyFilter = document.getElementById('variance-only-filter');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        function hasVariance(row) {
+          // A row whose variance is hidden from this viewer (a blind count
+          // they didn't count as a manager) never counts as "has a variance"
+          // here, regardless of the real value — showing/hiding it based on
+          // the true (invisible) variance would otherwise leak it indirectly.
+          if (row.dataset.varianceVisible !== '1') return false;
+          const variance = Number(row.dataset.variance);
+          return Number.isFinite(variance) && Math.abs(variance) > 0.0001;
+        }
+
+        function applyFilters() {
+          const query = searchInput.value.trim().toLowerCase();
+          const varianceOnly = varianceOnlyFilter.checked;
+          Array.from(tableBody.rows).forEach((row) => {
+            const matchesText = !query || row.textContent.toLowerCase().includes(query);
+            const matchesVariance = !varianceOnly || hasVariance(row);
+            row.style.display = (matchesText && matchesVariance) ? '' : 'none';
+          });
+        }
+
+        searchInput.addEventListener('input', applyFilters);
+        varianceOnlyFilter.addEventListener('change', applyFilters);
+        applyFilters();
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+            <span>👤</span>
+            <span><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Transactions</h2>
+          <div class="header-actions current-warehouse">
+            <span class="muted-text">Warehouse:</span>
+            <strong><%= warehouse.code %> — <%= warehouse.name %></strong>
+            <% if (canChangeWarehouse) { %>
+              <a class="btn btn-secondary small-btn" href="/transactions/warehouse">Change</a>
+            <% } %>
+          </div>
+        </div>
+        <% if (options.length) { %>
+          <div class="transaction-grid">
+            <% options.forEach((option) => { %>
+              <a class="transaction-tile" href="/transactions/<%= option.slug %>">
+                <span class="transaction-tile-title"><%= option.title %></span>
+                <span class="transaction-tile-text"><%= option.description %></span>
+              </a>
+            <% }) %>
+          </div>
+        <% } %>
+        <% if (movementTypes.length) { %>
+          <h3 class="transaction-group-title">Movements</h3>
+          <div class="transaction-grid">
+            <% movementTypes.forEach((movementType) => { %>
+              <a class="transaction-tile" href="/transactions/movements/<%= movementType.id %>">
+                <span class="transaction-tile-title"><%= movementType.code %> <%= movementType.name %></span>
+                <span class="transaction-tile-text">
+                  <%= movementType.source_resource_type_name || movementType.source_resource_type_code || '—' %> → <%= movementType.destination_resource_type_name || movementType.destination_resource_type_code || '—' %>
+                </span>
+                <% if (movementType.order_type_label) { %>
+                  <span class="action-chip transaction-tile-chip"><%= movementType.order_type_label %></span>
+                <% } %>
+              </a>
+            <% }) %>
+          </div>
+        <% } %>
+        <% if (!options.length && !movementTypes.length) { %>
+          <p class="muted-text">There are no transactions available for your role in this warehouse. Ask an administrator for access.</p>
+        <% } %>
+      </section>
+
+    </main>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!searchInput || !tableBody) return;
+
+        searchInput.addEventListener('input', () => {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            const text = row.textContent.toLowerCase();
+            row.style.display = text.includes(query) ? '' : 'none';
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const menuItems = document.querySelectorAll('.menu-item');
+
+        function closeAllMenus() {
+          menuItems.forEach((item) => {
+            item.classList.remove('open');
+            const submenu = item.querySelector('.menu-submenu');
+            if (submenu) submenu.style.display = 'none';
+          });
+        }
+
+        menuItems.forEach((item) => {
+          const trigger = item.querySelector('.menu-trigger');
+          const submenu = item.querySelector('.menu-submenu');
+
+          if (!trigger || !submenu) return;
+
+          trigger.addEventListener('click', (event) => {
+            const href = trigger.getAttribute('href');
+
+            if (href === '#') {
+              event.preventDefault();
+              const shouldOpen = !item.classList.contains('open');
+              closeAllMenus();
+
+              if (shouldOpen) {
+                item.classList.add('open');
+                submenu.style.display = 'block';
+              }
+            }
+          });
+
+          item.addEventListener('mouseleave', () => {
+            if (!item.matches(':focus-within')) {
+              item.classList.remove('open');
+              submenu.style.display = 'none';
+            }
+          });
+        });
+
+        document.addEventListener('click', (event) => {
+          if (!event.target.closest('.menu-item')) {
+            closeAllMenus();
+          }
+        });
+      });
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

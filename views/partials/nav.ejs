@@ -1,0 +1,54 @@
+<%#
+  Main navigation shared by every signed-in page. currentPath comes from res.locals (set in server.js)
+  and highlights the section the user is in.
+%>
+<%
+  const activePath = typeof currentPath !== 'undefined' ? currentPath : '';
+  const isAt = (href) => activePath === href || activePath.startsWith(href + '/');
+  const isAdmin = Boolean(user && (user.roles || []).some((role) => ['superuser', 'admin'].includes(String(role).toLowerCase())));
+  const canViewReports = isAdmin || Boolean(user && (user.roles || []).some((role) => String(role).toLowerCase() === 'reports'));
+  const menu = [
+    { label: 'Dashboard', href: '/dashboard' },
+    { label: 'Transactions', href: '/transactions' },
+    { label: 'Orders', links: [
+      { label: 'Goods Receipts', href: '/goods-receipts' },
+      { label: 'Goods Issues', href: '/goods-issues' }
+    ] },
+    { label: 'Master Data', links: [
+      { label: 'Products', href: '/products' },
+      { label: 'Partners', href: '/partners' }
+    ] },
+    { label: 'Configuration', links: [
+      { label: 'Warehouse', href: '/warehouses' },
+      { label: 'Resource Category', href: '/resource-categories' },
+      { label: 'Resource Type', href: '/resource-types' },
+      { label: 'Resource', href: '/resources' },
+      { label: 'Movement Type', href: '/movement-types' }
+    ] },
+    { label: 'Reports', reportsOnly: true, links: [
+      { label: 'Cycle Count', href: '/reports/cycle-counts' },
+      { label: 'Inventory', href: '/reports/inventory' }
+    ] },
+    { label: 'Admin', adminOnly: true, links: [
+      { label: 'Users', href: '/users' }
+    ] }
+  ];
+%>
+    <nav class="menu-bar" aria-label="Main navigation">
+      <% menu.filter((entry) => (!entry.adminOnly || isAdmin) && (!entry.reportsOnly || canViewReports)).forEach((entry) => { %>
+        <% if (entry.links) { %>
+          <div class="menu-item<%= entry.links.some((link) => isAt(link.href)) ? ' active' : '' %>">
+            <a class="menu-trigger" href="#"><%= entry.label %> ▾</a>
+            <div class="menu-submenu">
+              <% entry.links.forEach((link) => { %>
+                <a href="<%= link.href %>"<%- isAt(link.href) ? ' class="current" aria-current="page"' : '' %>><%= link.label %></a>
+              <% }) %>
+            </div>
+          </div>
+        <% } else { %>
+          <div class="menu-item<%= isAt(entry.href) ? ' active' : '' %>">
+            <a class="menu-trigger" href="<%= entry.href %>"<%- isAt(entry.href) ? ' aria-current="page"' : '' %>><%= entry.label %></a>
+          </div>
+        <% } %>
+      <% }) %>
+    </nav>
