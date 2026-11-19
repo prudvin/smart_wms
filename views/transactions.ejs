@@ -17,9 +17,9 @@
 
       <div class="topbar-content">
         <div class="user-menu">
-          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
             <span>👤</span>
-            <span><%= user.full_name %></span>
+            <span class="user-name"><%= user.full_name %></span>
             <span class="caret">▾</span>
           </button>
           <div class="user-dropdown" role="menu">
@@ -45,45 +45,107 @@
         <div class="section-header-row">
           <h2>Transactions</h2>
           <div class="header-actions current-warehouse">
-            <span class="muted-text">Warehouse:</span>
             <strong><%= warehouse.code %> — <%= warehouse.name %></strong>
             <% if (canChangeWarehouse) { %>
-              <a class="btn btn-secondary small-btn" href="/transactions/warehouse">Change</a>
+              <a class="icon-btn" href="/transactions/warehouse" title="Change warehouse" aria-label="Change warehouse"><span class="change-icon" aria-hidden="true">⇄</span></a>
             <% } %>
           </div>
         </div>
         <% if (options.length) { %>
-          <div class="transaction-grid">
-            <% options.forEach((option) => { %>
-              <a class="transaction-tile" href="/transactions/<%= option.slug %>">
-                <span class="transaction-tile-title"><%= option.title %></span>
-                <span class="transaction-tile-text"><%= option.description %></span>
-              </a>
-            <% }) %>
-          </div>
+          <details class="transaction-group" data-group="cycle-count" open>
+            <summary>
+              <h3 class="transaction-group-title">Cycle Count</h3>
+            </summary>
+            <div class="transaction-grid">
+              <% options.forEach((option) => { %>
+                <a class="transaction-tile" href="/transactions/<%= option.slug %>">
+                  <span class="transaction-tile-title"><%= option.title %></span>
+                  <span class="transaction-tile-text"><%= option.description %></span>
+                </a>
+              <% }) %>
+            </div>
+          </details>
         <% } %>
         <% if (movementTypes.length) { %>
-          <h3 class="transaction-group-title">Movements</h3>
+          <details class="transaction-group" data-group="movements" open>
+            <summary>
+              <h3 class="transaction-group-title">Movements</h3>
+            </summary>
+            <div class="transaction-grid">
+              <% movementTypes.forEach((movementType) => { %>
+                <a class="transaction-tile" href="/transactions/movements/<%= movementType.id %>">
+                  <span class="transaction-tile-title"><%= movementType.code %> <%= movementType.name %></span>
+                  <span class="transaction-tile-text">
+                    <%= movementType.source_summary %> → <%= movementType.destination_summary %>
+                  </span>
+                  <% if (movementType.order_type_label) { %>
+                    <span class="action-chip transaction-tile-chip"><%= movementType.order_type_label %></span>
+                  <% } %>
+                </a>
+              <% }) %>
+            </div>
+          </details>
+        <% } %>
+        <details class="transaction-group" data-group="orders" open>
+          <summary>
+            <h3 class="transaction-group-title">Orders</h3>
+          </summary>
           <div class="transaction-grid">
-            <% movementTypes.forEach((movementType) => { %>
-              <a class="transaction-tile" href="/transactions/movements/<%= movementType.id %>">
-                <span class="transaction-tile-title"><%= movementType.code %> <%= movementType.name %></span>
-                <span class="transaction-tile-text">
-                  <%= movementType.source_resource_type_name || movementType.source_resource_type_code || '—' %> → <%= movementType.destination_resource_type_name || movementType.destination_resource_type_code || '—' %>
-                </span>
-                <% if (movementType.order_type_label) { %>
-                  <span class="action-chip transaction-tile-chip"><%= movementType.order_type_label %></span>
-                <% } %>
-              </a>
-            <% }) %>
+            <a class="transaction-tile" href="/transactions/orders/goods-receipt">
+              <span class="transaction-tile-title">Goods Receipt</span>
+              <span class="transaction-tile-text">Look up a purchase order with its items and received quantities.</span>
+            </a>
+            <a class="transaction-tile" href="/transactions/orders/goods-issue">
+              <span class="transaction-tile-title">Goods Issue</span>
+              <span class="transaction-tile-text">Hand a completed outbound delivery to the truck and print its Bill of Lading.</span>
+            </a>
           </div>
-        <% } %>
-        <% if (!options.length && !movementTypes.length) { %>
-          <p class="muted-text">There are no transactions available for your role in this warehouse. Ask an administrator for access.</p>
-        <% } %>
+        </details>
+        <details class="transaction-group" data-group="reports" open>
+          <summary>
+            <h3 class="transaction-group-title">Reports</h3>
+          </summary>
+          <div class="transaction-grid">
+            <a class="transaction-tile" href="/transactions/stock/product">
+              <span class="transaction-tile-title">Search by Product</span>
+              <span class="transaction-tile-text">Find the spaces holding a product, with quantities.</span>
+            </a>
+            <a class="transaction-tile" href="/transactions/stock/space">
+              <span class="transaction-tile-title">Search by Space</span>
+              <span class="transaction-tile-text">See the products in a space, with quantities.</span>
+            </a>
+          </div>
+        </details>
       </section>
 
     </main>
+
+    <script>
+      // Remember which transaction groups the user collapsed. Storage can be unavailable
+      // (private mode, blocked site data), in which case groups simply start open.
+      (function () {
+        const storageKey = 'transactionGroupsCollapsed';
+        let collapsed = [];
+        try {
+          collapsed = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        } catch (error) {
+          collapsed = [];
+        }
+
+        document.querySelectorAll('.transaction-group').forEach((group) => {
+          if (collapsed.includes(group.dataset.group)) group.open = false;
+          group.addEventListener('toggle', () => {
+            collapsed = collapsed.filter((name) => name !== group.dataset.group);
+            if (!group.open) collapsed.push(group.dataset.group);
+            try {
+              localStorage.setItem(storageKey, JSON.stringify(collapsed));
+            } catch (error) {
+              // Not remembered; the page still works.
+            }
+          });
+        });
+      })();
+    </script>
 
     <script>
       (function () {
@@ -101,54 +163,6 @@
       })();
     </script>
 
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        const menuItems = document.querySelectorAll('.menu-item');
-
-        function closeAllMenus() {
-          menuItems.forEach((item) => {
-            item.classList.remove('open');
-            const submenu = item.querySelector('.menu-submenu');
-            if (submenu) submenu.style.display = 'none';
-          });
-        }
-
-        menuItems.forEach((item) => {
-          const trigger = item.querySelector('.menu-trigger');
-          const submenu = item.querySelector('.menu-submenu');
-
-          if (!trigger || !submenu) return;
-
-          trigger.addEventListener('click', (event) => {
-            const href = trigger.getAttribute('href');
-
-            if (href === '#') {
-              event.preventDefault();
-              const shouldOpen = !item.classList.contains('open');
-              closeAllMenus();
-
-              if (shouldOpen) {
-                item.classList.add('open');
-                submenu.style.display = 'block';
-              }
-            }
-          });
-
-          item.addEventListener('mouseleave', () => {
-            if (!item.matches(':focus-within')) {
-              item.classList.remove('open');
-              submenu.style.display = 'none';
-            }
-          });
-        });
-
-        document.addEventListener('click', (event) => {
-          if (!event.target.closest('.menu-item')) {
-            closeAllMenus();
-          }
-        });
-      });
-    </script>
     <script src="/js/user-menu.js"></script>
   </body>
 </html>

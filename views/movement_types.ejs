@@ -17,9 +17,9 @@
 
       <div class="topbar-content">
         <div class="user-menu">
-          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
             <span>👤</span>
-            <span><%= user.full_name %></span>
+            <span class="user-name"><%= user.full_name %></span>
             <span class="caret">▾</span>
           </button>
           <div class="user-dropdown" role="menu">
@@ -54,22 +54,19 @@
             <thead>
               <tr>
                 <th>Name</th>
-                <th>Three Digit ID</th>
-                <th>Source Resource Type</th>
-                <th>Destination Resource Type</th>
+                <th>ID</th>
                 <th>Order Type</th>
                 <th>Description</th>
                 <th>Status</th>
+                <th>Items</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               <% movementTypes.forEach((movementType) => { %>
                 <tr>
-                  <td data-label="Name"><%= movementType.name %></td>
-                  <td data-label="Three Digit ID"><%= movementType.code %></td>
-                  <td data-label="Source Resource Type"><%= movementType.source_resource_type_name || movementType.source_resource_type_code || '—' %></td>
-                  <td data-label="Destination Resource Type"><%= movementType.destination_resource_type_name || movementType.destination_resource_type_code || '—' %></td>
+                  <td data-label="Name"><a href="/movement-types/<%= movementType.id %>"><%= movementType.name %></a></td>
+                  <td data-label="ID"><%= movementType.code %></td>
                   <% const linkedOrderType = movementOrderTypes.find((type) => type.code === movementType.order_type); %>
                   <td data-label="Order Type"><%= linkedOrderType ? linkedOrderType.label : '—' %></td>
                   <td data-label="Description"><%= movementType.description || '—' %></td>
@@ -78,11 +75,10 @@
                       <%= movementType.is_active ? 'Active' : 'Inactive' %>
                     </span>
                   </td>
+                  <td data-label="Items"><%= movementType.item_count %></td>
                   <td data-label="Actions">
                     <div class="table-action-buttons icon-only-actions">
-                      <button type="button" class="icon-btn edit-movement-type-btn" data-id="<%= movementType.id %>" data-code="<%= movementType.code %>" data-name="<%= movementType.name %>" data-description="<%= movementType.description || '' %>" data-source-resource-type-id="<%= movementType.source_resource_type_id %>" data-destination-resource-type-id="<%= movementType.destination_resource_type_id %>" data-order-type="<%= movementType.order_type || '' %>" title="Edit" aria-label="Edit movement type">
-                        ✏️
-                      </button>
+                      <a class="icon-btn" href="/movement-types/<%= movementType.id %>" title="Open" aria-label="Open movement type">📄</a>
                       <button type="submit" form="delete-movement-type-form-<%= movementType.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this movement type?');" title="Delete" aria-label="Delete movement type">
                         🗑️
                       </button>
@@ -91,6 +87,9 @@
                   </td>
                 </tr>
               <% }) %>
+              <% if (!movementTypes.length) { %>
+                <tr class="empty-row"><td colspan="7" class="muted-text">No movement types yet. Use “Create” to add the first one.</td></tr>
+              <% } %>
             </tbody>
           </table>
         </div>
@@ -100,61 +99,13 @@
     <div id="movement-type-panel-backdrop" class="resource-panel-backdrop hidden"></div>
     <aside id="movement-type-panel" class="resource-panel" aria-label="Movement type form" aria-hidden="true">
       <div class="resource-panel-header">
-        <h3 id="movement-type-panel-title">Create movement type</h3>
+        <h3>Create movement type</h3>
         <button type="button" class="close-panel-btn" id="close-movement-type-panel" aria-label="Close">×</button>
       </div>
 
-      <form id="movement-type-panel-form" action="/movement-types" method="post" class="resource-panel-form">
-        <input type="hidden" name="mode" id="movement-type-mode" value="create" />
-
-        <label>
-          <span>Three digit ID</span>
-          <input type="text" id="movement-type-code" name="code" class="input" inputmode="numeric" maxlength="3" pattern="[0-9]{3}" required />
-        </label>
-
-        <label>
-          <span>Name</span>
-          <input type="text" id="movement-type-name" name="name" class="input" required />
-        </label>
-
-        <label>
-          <span>Source resource type</span>
-          <select name="source_resource_type_id" id="source-resource-type-id" class="input" required>
-            <option value="">Select source resource type</option>
-            <% if (resourceTypes && resourceTypes.length) { %>
-              <% resourceTypes.forEach((resourceType) => { %>
-                <option value="<%= resourceType.id %>"><%= resourceType.name %> (<%= resourceType.code %>)</option>
-              <% }) %>
-            <% } %>
-          </select>
-        </label>
-
-        <label>
-          <span>Destination resource type</span>
-          <select name="destination_resource_type_id" id="destination-resource-type-id" class="input" required>
-            <option value="">Select destination resource type</option>
-            <% if (resourceTypes && resourceTypes.length) { %>
-              <% resourceTypes.forEach((resourceType) => { %>
-                <option value="<%= resourceType.id %>"><%= resourceType.name %> (<%= resourceType.code %>)</option>
-              <% }) %>
-            <% } %>
-          </select>
-        </label>
-
-        <label>
-          <span>Order type</span>
-          <select name="order_type" id="movement-type-order-type" class="input">
-            <option value="">None</option>
-            <% movementOrderTypes.forEach((orderType) => { %>
-              <option value="<%= orderType.code %>"><%= orderType.label %></option>
-            <% }) %>
-          </select>
-        </label>
-
-        <label>
-          <span>Description</span>
-          <input type="text" id="movement-type-description" name="description" class="input" />
-        </label>
+      <form action="/movement-types" method="post" class="resource-panel-form">
+        <%- include('partials/movement_type_header_form', { movementType: null }) %>
+        <p class="muted-text">Source and destination space types are added as items after the movement type is created.</p>
 
         <div class="panel-action-row">
           <button type="submit" class="btn btn-primary">Save</button>
@@ -166,37 +117,8 @@
     <script>
       const movementTypePanel = document.getElementById('movement-type-panel');
       const movementTypeBackdrop = document.getElementById('movement-type-panel-backdrop');
-      const movementTypePanelForm = document.getElementById('movement-type-panel-form');
-      const movementTypePanelTitle = document.getElementById('movement-type-panel-title');
-      const movementTypeMode = document.getElementById('movement-type-mode');
-      const movementTypeCode = document.getElementById('movement-type-code');
-      const movementTypeName = document.getElementById('movement-type-name');
-      const sourceResourceTypeId = document.getElementById('source-resource-type-id');
-      const destinationResourceTypeId = document.getElementById('destination-resource-type-id');
-      const movementTypeDescription = document.getElementById('movement-type-description');
-      const movementTypeOrderType = document.getElementById('movement-type-order-type');
 
-      function openMovementTypePanel({ mode, code = '', name = '', description = '', sourceResourceTypeIdValue = '', destinationResourceTypeIdValue = '', orderType = '' }) {
-        movementTypeMode.value = mode;
-        movementTypePanelTitle.textContent = mode === 'edit' ? 'Edit movement type' : 'Create movement type';
-        movementTypeCode.value = code;
-        movementTypeName.value = name;
-        movementTypeDescription.value = description;
-        sourceResourceTypeId.value = sourceResourceTypeIdValue;
-        destinationResourceTypeId.value = destinationResourceTypeIdValue;
-        movementTypeOrderType.value = orderType;
-
-        const isEdit = mode === 'edit';
-        movementTypeCode.disabled = isEdit;
-        movementTypeCode.readOnly = isEdit;
-        movementTypeCode.required = !isEdit;
-
-        if (mode === 'edit') {
-          movementTypePanelForm.action = '/movement-types/' + movementTypePanel.dataset.movementTypeId;
-        } else {
-          movementTypePanelForm.action = '/movement-types';
-        }
-
+      function openMovementTypePanel() {
         movementTypePanel.classList.add('open');
         movementTypeBackdrop.classList.remove('hidden');
         movementTypePanel.setAttribute('aria-hidden', 'false');
@@ -208,29 +130,10 @@
         movementTypePanel.setAttribute('aria-hidden', 'true');
       }
 
-      document.getElementById('open-create-movement-type-panel').addEventListener('click', () => {
-        movementTypePanel.dataset.movementTypeId = '';
-        openMovementTypePanel({ mode: 'create' });
-      });
-
+      document.getElementById('open-create-movement-type-panel').addEventListener('click', openMovementTypePanel);
       document.getElementById('close-movement-type-panel').addEventListener('click', closeMovementTypePanel);
       document.getElementById('cancel-movement-type-panel').addEventListener('click', closeMovementTypePanel);
       movementTypeBackdrop.addEventListener('click', closeMovementTypePanel);
-
-      document.querySelectorAll('.edit-movement-type-btn').forEach((button) => {
-        button.addEventListener('click', () => {
-          movementTypePanel.dataset.movementTypeId = button.dataset.id;
-          openMovementTypePanel({
-            mode: 'edit',
-            code: button.dataset.code,
-            name: button.dataset.name,
-            description: button.dataset.description,
-            sourceResourceTypeIdValue: button.dataset.sourceResourceTypeId || '',
-            destinationResourceTypeIdValue: button.dataset.destinationResourceTypeId || '',
-            orderType: button.dataset.orderType || ''
-          });
-        });
-      });
     </script>
 
     <script>
@@ -249,54 +152,6 @@
       })();
     </script>
 
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        const menuItems = document.querySelectorAll('.menu-item');
-
-        function closeAllMenus() {
-          menuItems.forEach((item) => {
-            item.classList.remove('open');
-            const submenu = item.querySelector('.menu-submenu');
-            if (submenu) submenu.style.display = 'none';
-          });
-        }
-
-        menuItems.forEach((item) => {
-          const trigger = item.querySelector('.menu-trigger');
-          const submenu = item.querySelector('.menu-submenu');
-
-          if (!trigger || !submenu) return;
-
-          trigger.addEventListener('click', (event) => {
-            const href = trigger.getAttribute('href');
-
-            if (href === '#') {
-              event.preventDefault();
-              const shouldOpen = !item.classList.contains('open');
-              closeAllMenus();
-
-              if (shouldOpen) {
-                item.classList.add('open');
-                submenu.style.display = 'block';
-              }
-            }
-          });
-
-          item.addEventListener('mouseleave', () => {
-            if (!item.matches(':focus-within')) {
-              item.classList.remove('open');
-              submenu.style.display = 'none';
-            }
-          });
-        });
-
-        document.addEventListener('click', (event) => {
-          if (!event.target.closest('.menu-item')) {
-            closeAllMenus();
-          }
-        });
-      });
-    </script>
     <script src="/js/user-menu.js"></script>
   </body>
 </html>

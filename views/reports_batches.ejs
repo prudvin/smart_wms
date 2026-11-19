@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
+            <span>👤</span>
+            <span class="user-name"><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success" style="margin-top: 12px;"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error" style="margin-top: 12px;"><%= errorMessage %></div>
+      <% } %>
+
+      <%
+        // Filter options, from the batches actually loaded.
+        const distinct = (key, label) => [...new Map(batches.filter((batch) => batch[key]).map((batch) => [batch[key], label(batch)])).entries()];
+        const warehouseOptions = distinct('warehouse_code', (batch) => batch.warehouse_name);
+        const productOptions = distinct('product_code', (batch) => batch.product_name);
+        const movementTypeOptions = distinct('movement_type_code', (batch) => batch.movement_type_name);
+      %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Batches</h2>
+          <div class="header-actions">
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search batches..." aria-label="Search batches" />
+          </div>
+        </div>
+        <p class="muted-text">Batches created by movements with the Create Batch function, across the warehouses you have access to. Select a batch to see everything entered when it was created.</p>
+
+        <div class="filter-bar">
+          <label>
+            <span>Warehouse</span>
+            <select id="warehouse-filter" class="input">
+              <option value="">All warehouses</option>
+              <% warehouseOptions.forEach(([code, name]) => { %>
+                <option value="<%= code %>"><%= code %> — <%= name %></option>
+              <% }) %>
+            </select>
+          </label>
+          <label>
+            <span>Product</span>
+            <select id="product-filter" class="input">
+              <option value="">All products</option>
+              <% productOptions.forEach(([code, name]) => { %>
+                <option value="<%= code %>"><%= code %> — <%= name %></option>
+              <% }) %>
+            </select>
+          </label>
+          <label>
+            <span>Movement Type</span>
+            <select id="movement-type-filter" class="input">
+              <option value="">All movement types</option>
+              <% movementTypeOptions.forEach(([code, name]) => { %>
+                <option value="<%= code %>"><%= code %> <%= name %></option>
+              <% }) %>
+            </select>
+          </label>
+          <button type="button" class="filter-clear" id="clear-filters-btn">Clear filters</button>
+        </div>
+
+        <div class="table-wrapper">
+          <table class="resource-table" data-sortable>
+            <thead>
+              <tr>
+                <th data-sort="text">Batch</th>
+                <th data-sort="text">Product</th>
+                <th data-sort="number">Quantity</th>
+                <th data-sort="text">UoM</th>
+                <th data-sort="text">Warehouse</th>
+                <th data-sort="text">Movement Type</th>
+                <th data-sort="text">Document</th>
+                <th data-sort="text">Created By</th>
+                <th data-sort="text">Created At</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% batches.forEach((batch) => { %>
+                <tr data-warehouse="<%= batch.warehouse_code || '' %>" data-product="<%= batch.product_code || '' %>" data-movement-type="<%= batch.movement_type_code || '' %>">
+                  <td data-label="Batch"><a href="/reports/batches/<%= batch.id %>"><strong><%= batch.batch_number %></strong></a></td>
+                  <td data-label="Product"><%= batch.product_code ? batch.product_code + ' — ' + batch.product_name : '—' %></td>
+                  <td data-label="Quantity"><%= batch.quantity %></td>
+                  <td data-label="UoM"><%= batch.uom || '—' %></td>
+                  <td data-label="Warehouse"><%= batch.warehouse_code || '—' %></td>
+                  <td data-label="Movement Type"><%= batch.movement_type_code ? batch.movement_type_code + ' ' + batch.movement_type_name : '—' %></td>
+                  <td data-label="Document"><%= batch.document_number ? batch.document_label + ' ' + batch.document_number : '—' %></td>
+                  <td data-label="Created By"><%= batch.created_by_name || '—' %></td>
+                  <td data-label="Created At"><%= batch.created_at %></td>
+                </tr>
+              <% }) %>
+              <% if (!batches.length) { %>
+                <tr class="empty-row"><td colspan="9" class="muted-text">No batches yet. Add the Create Batch function to a movement type to create them when posting.</td></tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="/js/table-sort.js"></script>
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const filters = {
+          warehouse: document.getElementById('warehouse-filter'),
+          product: document.getElementById('product-filter'),
+          movementType: document.getElementById('movement-type-filter')
+        };
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!tableBody) return;
+
+        function applyFilters() {
+          const query = searchInput.value.trim().toLowerCase();
+          Array.from(tableBody.rows).forEach((row) => {
+            if (row.classList.contains('empty-row')) return;
+            const matchesText = !query || row.textContent.toLowerCase().includes(query);
+            const matchesFilters = Object.entries(filters).every(([key, select]) => !select.value || row.dataset[key] === select.value);
+            row.style.display = matchesText && matchesFilters ? '' : 'none';
+          });
+        }
+
+        searchInput.addEventListener('input', applyFilters);
+        Object.values(filters).forEach((select) => select.addEventListener('change', applyFilters));
+        document.getElementById('clear-filters-btn').addEventListener('click', () => {
+          searchInput.value = '';
+          Object.values(filters).forEach((select) => { select.value = ''; });
+          applyFilters();
+        });
+      })();
+    </script>
+
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

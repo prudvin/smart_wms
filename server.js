@@ -34,17 +34,90 @@ const superuser = {
 const availableRoles = ['superuser', 'admin', 'inventory', 'dispatch', 'reports', 'user'];
 const availableResourceActions = ['inventory', 'consume', 'generate'];
 const availablePartnerTypes = ['Customer', 'Vendor', 'Customer & Vendor', 'Carrier'];
-const orderStatuses = ['Open', 'In Progress', 'Completed', 'Cancelled'];
+const orderStatuses = ['Open', 'In Progress', 'Completed', 'Delivered', 'Cancelled'];
 // Order types a movement type can be linked to. Blank means the movement is not tied to an order.
 const movementOrderTypes = [
   { code: 'GR', label: 'Goods Receipt' },
   { code: 'GI', label: 'Goods Issue' }
 ];
 
-function readMovementOrderType(body) {
-  const orderType = String(body.order_type || '').trim().toUpperCase();
-  return { orderType, valid: orderType === '' || movementOrderTypes.some((type) => type.code === orderType) };
+// Screen design: the fields a movement type's screen can show. Selection fields are asked for
+// first to pick what the movement works on; input fields are entered for every posting. A
+// selection field with an order_type looks up an order of that type and sets the movement
+// type's order type. To offer a new field, add it here — it is seeded into screen_fields on
+// start-up and can then be assigned on any movement type. A new field is shown and collected
+// as plain text/number until the movement screen is taught what to do with it.
+const screenFieldAreas = [
+  { code: 'selection', label: 'Selection fields', singular: 'selection field' },
+  { code: 'input', label: 'Input fields', singular: 'input field' }
+];
+const defaultScreenFields = [
+  { area: 'selection', code: 'GR', label: 'Goods Receipt', input_type: 'text', order_type: 'GR', sort_order: 10 },
+  { area: 'selection', code: 'GI', label: 'Goods Issue', input_type: 'text', order_type: 'GI', sort_order: 20 },
+  { area: 'selection', code: 'BATCH', label: 'Batch', input_type: 'text', order_type: '', sort_order: 30 },
+  { area: 'input', code: 'PRODUCT', label: 'Product', input_type: 'text', order_type: '', sort_order: 10 },
+  { area: 'input', code: 'QUANTITY', label: 'Quantity', input_type: 'number', order_type: '', sort_order: 20 },
+  { area: 'input', code: 'BATCH', label: 'Batch', input_type: 'text', order_type: '', sort_order: 30 },
+  { area: 'input', code: 'SOURCE_RESOURCE', label: 'Source Space', input_type: 'text', order_type: '', sort_order: 35 },
+  { area: 'input', code: 'DEST_RESOURCE', label: 'Destination Space', input_type: 'text', order_type: '', sort_order: 40 }
+];
+
+// Functions a movement type can run after its selection and input fields are posted, in
+// sequence order. To offer a new function, add it here (seeded into movement_functions on
+// start-up) and handle its code in runMovementFunctions.
+const defaultMovementFunctions = [
+  {
+    code: 'CREATE_BATCH',
+    label: 'Create Batch',
+    description: 'Creates a batch from the input fields entered. Uses the Batch entered, or numbers one automatically.',
+    sort_order: 10
+  }
+];
+
+// Space type ids on the source or destination side of a movement type's items.
+const movementSpaceTypeIds = (movementType, side) => [...new Set((movementType.items || []).map((item) => item[`${side}_resource_type_id`]))];
+
+// Active spaces in a warehouse on one side ('source' or 'destination') of a movement type:
+// those whose space type is a source/destination on one of its items.
+function loadMovementSpaces(movementType, warehouseId, side) {
+  const typeIds = movementSpaceTypeIds(movementType, side);
+  if (!typeIds.length) return Promise.resolve([]);
+  return dbAll(
+    `SELECT r.id, r.code, r.name, rt.name AS resource_type_name
+     FROM resources r
+     LEFT JOIN resource_types rt ON rt.id = r.resource_type_id
+     WHERE r.is_active = 1 AND r.warehouse_id = ? AND r.resource_type_id IN (${typeIds.map(() => '?').join(', ')})
+     ORDER BY r.code ASC`,
+    [warehouseId, ...typeIds]
+  );
 }
+
+const loadDestinationResources = (movementType, warehouseId) => loadMovementSpaces(movementType, warehouseId, 'destination');
+
+// Stock held in a movement type's source spaces (one row per space + product + batch),
+// optionally only for one batch.
+function loadSourceStock(movementType, warehouseId, batch = '') {
+  const typeIds = movementSpaceTypeIds(movementType, 'source');
+  if (!typeIds.length) return Promise.resolve([]);
+  return dbAll(
+    `SELECT i.id AS inventory_id, i.resource_id, i.product_id, r.code AS space, r.name AS space_name, p.code AS product, p.name AS product_name, i.batch,
+            i.quantity, COALESCE(NULLIF(i.uom, ''), p.base_uom, '') AS uom
+     FROM inventory i
+     JOIN resources r ON r.id = i.resource_id
+     JOIN products p ON p.id = i.product_id
+     WHERE r.is_active = 1 AND r.warehouse_id = ? AND i.quantity > 0
+       AND r.resource_type_id IN (${typeIds.map(() => '?').join(', ')})
+       ${batch ? 'AND UPPER(i.batch) = ?' : ''}
+     ORDER BY r.code ASC, p.code ASC, i.batch ASC`,
+    [warehouseId, ...typeIds, ...(batch ? [batch] : [])]
+  );
+}
+
+// Where a movement's products come from. A goods receipt brings stock in from outside, so its
+// products and batches come from the purchase order. Every other movement (goods issue, or no
+// order) takes stock out of its source spaces, so what it offers is limited to the stock held
+// there — and, for a goods issue, to what is still open on the delivery.
+const takesFromSourceStock = (orderConfig) => !orderConfig || orderConfig.code !== 'GR';
 // Operator-facing options on the Transactions page; each is shown only to the listed roles.
 const transactionOptions = [
   {
@@ -380,10 +453,119 @@ async function initializeDatabase() {
       code TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
       description TEXT,
-      source_resource_type_id INTEGER NOT NULL,
-      destination_resource_type_id INTEGER NOT NULL,
+      order_type TEXT NOT NULL DEFAULT '',
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  // Movement type items: each row allows moving stock from one source space type to one
+  // destination space type, so a movement type can have several sources per destination and
+  // several destinations per source. Lower priority numbers are preferred.
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS movement_type_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      movement_type_id INTEGER NOT NULL,
+      source_resource_type_id INTEGER NOT NULL,
+      destination_resource_type_id INTEGER NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(movement_type_id, source_resource_type_id, destination_resource_type_id)
+    )
+  `);
+
+  // Catalog of fields a movement screen can use (seeded from defaultScreenFields).
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS screen_fields (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      area TEXT NOT NULL,
+      code TEXT NOT NULL,
+      label TEXT NOT NULL,
+      input_type TEXT NOT NULL DEFAULT 'text',
+      order_type TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(area, code)
+    )
+  `);
+
+  // Catalog of functions a movement type can run after posting (seeded from defaultMovementFunctions).
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS movement_functions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      label TEXT NOT NULL,
+      description TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1
+    )
+  `);
+
+  // Functions assigned to a movement type, run in sequence order after each posting.
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS movement_type_functions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      movement_type_id INTEGER NOT NULL,
+      function_id INTEGER NOT NULL,
+      sequence INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(movement_type_id, function_id)
+    )
+  `);
+
+  // Batches created by the Create Batch movement function. details holds every input field
+  // value entered on the posting (as JSON), so fields added later are kept too.
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS batches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_number TEXT NOT NULL,
+      product_id INTEGER NOT NULL,
+      quantity REAL NOT NULL DEFAULT 0,
+      uom TEXT,
+      warehouse_id INTEGER NOT NULL,
+      movement_type_id INTEGER,
+      order_id INTEGER,
+      document_number TEXT,
+      source_resource_id INTEGER,
+      destination_resource_id INTEGER,
+      details TEXT,
+      created_by INTEGER,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(product_id, batch_number)
+    )
+  `);
+
+  // Every posting that changes stock: movements (one row per stock line moved, all sharing the
+  // posting's number) and cycle counts (the difference the count made). Shown in Reports → Posting Log.
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS posting_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      posting_number INTEGER NOT NULL,
+      posting_type TEXT NOT NULL,
+      warehouse_id INTEGER NOT NULL,
+      movement_type_id INTEGER,
+      order_type TEXT,
+      order_id INTEGER,
+      document_number TEXT,
+      product_id INTEGER,
+      batch TEXT,
+      quantity REAL NOT NULL DEFAULT 0,
+      uom TEXT,
+      source_resource_id INTEGER,
+      destination_resource_id INTEGER,
+      reference TEXT,
+      posted_by INTEGER,
+      posted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  // Screen design of a movement type: which catalog fields it shows, in which order.
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS movement_type_screen_fields (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      movement_type_id INTEGER NOT NULL,
+      screen_field_id INTEGER NOT NULL,
+      sequence INTEGER NOT NULL DEFAULT 1,
+      is_required INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(movement_type_id, screen_field_id)
     )
   `);
 
@@ -465,6 +647,19 @@ async function initializeDatabase() {
     )
   `);
 
+  // Quantity each movement (step) of an order's flow has processed per item, e.g. Picking,
+  // Staging, Dispatch for an outbound delivery. order_items.processed_quantity holds what the
+  // last step has processed; the order completes when that covers every item.
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS order_item_steps (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_item_id INTEGER NOT NULL,
+      movement_type_id INTEGER NOT NULL,
+      quantity REAL NOT NULL DEFAULT 0,
+      UNIQUE (order_item_id, movement_type_id)
+    )
+  `);
+
   // System stock per storage resource. Batch is '' (not NULL) for unbatched stock so the
   // unique key works.
   await dbRun(`
@@ -528,15 +723,66 @@ async function initializeDatabase() {
   `);
 
   await ensureColumnExists('warehouses', 'address', 'TEXT');
+  // Hand-over of a completed outbound delivery to the carrier (see the Orders transactions).
+  await ensureColumnExists('orders', 'truck_number', 'TEXT');
+  await ensureColumnExists('orders', 'delivered_at', 'TEXT');
+  await ensureColumnExists('orders', 'delivered_by', 'INTEGER');
   await ensureColumnExists('resource_categories', 'warehouse_id', 'INTEGER NOT NULL DEFAULT 1');
   await ensureColumnExists('resource_categories', 'resource_type_id', 'INTEGER');
   await ensureColumnExists('resource_types', 'warehouse_id', 'INTEGER NOT NULL DEFAULT 1');
   await ensureColumnExists('resources', 'warehouse_id', 'INTEGER NOT NULL DEFAULT 1');
   await ensureColumnExists('resources', 'resource_category_id', 'INTEGER NOT NULL DEFAULT 1');
   await ensureColumnExists('resources', 'resource_type_id', 'INTEGER NOT NULL DEFAULT 1');
-  await ensureColumnExists('movement_types', 'source_resource_type_id', 'INTEGER NOT NULL DEFAULT 1');
-  await ensureColumnExists('movement_types', 'destination_resource_type_id', 'INTEGER NOT NULL DEFAULT 1');
   await ensureColumnExists('movement_types', 'order_type', "TEXT NOT NULL DEFAULT ''");
+
+  // Movement types used to hold a single source/destination pair on the header; move it to an item.
+  const movementTypeColumns = await dbAll('PRAGMA table_info(movement_types)');
+  if (movementTypeColumns.some((column) => column.name === 'source_resource_type_id')) {
+    await dbRun(
+      `INSERT OR IGNORE INTO movement_type_items (movement_type_id, source_resource_type_id, destination_resource_type_id, priority)
+       SELECT id, source_resource_type_id, destination_resource_type_id, 1 FROM movement_types`
+    );
+    await dbRun('ALTER TABLE movement_types DROP COLUMN source_resource_type_id');
+    await dbRun('ALTER TABLE movement_types DROP COLUMN destination_resource_type_id');
+  }
+
+  for (const field of defaultScreenFields) {
+    await dbRun(
+      `INSERT OR IGNORE INTO screen_fields (area, code, label, input_type, order_type, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [field.area, field.code, field.label, field.input_type, field.order_type, field.sort_order]
+    );
+  }
+  for (const movementFunction of defaultMovementFunctions) {
+    await dbRun(
+      'INSERT OR IGNORE INTO movement_functions (code, label, description, sort_order) VALUES (?, ?, ?, ?)',
+      [movementFunction.code, movementFunction.label, movementFunction.description, movementFunction.sort_order]
+    );
+  }
+
+  // "Resource" was renamed to "Space"; update labels seeded before the rename.
+  await dbRun("UPDATE screen_fields SET label = 'Destination Space' WHERE code = 'DEST_RESOURCE' AND label = 'Destination Resource'");
+
+  // Movement types linked to an order before screen design existed get the equivalent design:
+  // the order's selection field plus Product and Quantity inputs.
+  const undesignedOrderMovementTypes = await dbAll(
+    `SELECT id, order_type FROM movement_types mt
+     WHERE mt.order_type != ''
+       AND NOT EXISTS (SELECT 1 FROM movement_type_screen_fields s WHERE s.movement_type_id = mt.id)`
+  );
+  for (const movementType of undesignedOrderMovementTypes) {
+    await dbRun(
+      `INSERT OR IGNORE INTO movement_type_screen_fields (movement_type_id, screen_field_id, sequence, is_required)
+       SELECT ?, id, 1, 1 FROM screen_fields WHERE area = 'selection' AND order_type = ?`,
+      [movementType.id, movementType.order_type]
+    );
+    await dbRun(
+      `INSERT OR IGNORE INTO movement_type_screen_fields (movement_type_id, screen_field_id, sequence, is_required)
+       SELECT ?, id, CASE code WHEN 'PRODUCT' THEN 1 ELSE 2 END, 1
+       FROM screen_fields WHERE area = 'input' AND code IN ('PRODUCT', 'QUANTITY')`,
+      [movementType.id]
+    );
+  }
 
   const resourceTypeColumns = await dbAll("PRAGMA table_info(resource_types)");
   const hasResourceCategoryColumn = resourceTypeColumns.some((column) => column.name === 'resource_category_id');
@@ -863,18 +1109,152 @@ app.get('/dashboard', ensureAuthenticated, async (req, res) => {
 // Roles that may perform stock movements from the Transactions page.
 const movementRoles = ['superuser', 'admin', 'inventory', 'dispatch'];
 
-// Active movement types available in a warehouse: those whose source or destination
-// resource type belongs to it.
-function loadWarehouseMovementTypes(warehouseId) {
+// Items of the given movement types with their space type names, best priority first.
+function loadMovementTypeItems(movementTypeIds) {
+  if (!movementTypeIds.length) return Promise.resolve([]);
   return dbAll(
-    `SELECT mt.*, src.code AS source_resource_type_code, src.name AS source_resource_type_name,
+    `SELECT i.*, src.code AS source_resource_type_code, src.name AS source_resource_type_name,
             dst.code AS destination_resource_type_code, dst.name AS destination_resource_type_name
+     FROM movement_type_items i
+     LEFT JOIN resource_types src ON src.id = i.source_resource_type_id
+     LEFT JOIN resource_types dst ON dst.id = i.destination_resource_type_id
+     WHERE i.movement_type_id IN (${movementTypeIds.map(() => '?').join(', ')})
+     ORDER BY i.priority ASC, src.code ASC, dst.code ASC`,
+    movementTypeIds
+  );
+}
+
+// Distinct source and destination names across a movement type's items, for one-line summaries.
+function summarizeMovementItems(items) {
+  const distinct = (key) => [...new Set(items.map((item) => item[`${key}_resource_type_name`] || item[`${key}_resource_type_code`] || '—'))].join(', ');
+  return { source_summary: distinct('source') || '—', destination_summary: distinct('destination') || '—' };
+}
+
+// Active movement types available in a warehouse: those with an item whose source or
+// destination space type belongs to it.
+async function loadWarehouseMovementTypes(warehouseId) {
+  const movementTypes = await dbAll(
+    `SELECT mt.*
      FROM movement_types mt
-     LEFT JOIN resource_types src ON src.id = mt.source_resource_type_id
-     LEFT JOIN resource_types dst ON dst.id = mt.destination_resource_type_id
-     WHERE mt.is_active = 1 AND (src.warehouse_id = ? OR dst.warehouse_id = ?)
+     WHERE mt.is_active = 1 AND EXISTS (
+       SELECT 1 FROM movement_type_items i
+       JOIN resource_types rt ON rt.id IN (i.source_resource_type_id, i.destination_resource_type_id)
+       WHERE i.movement_type_id = mt.id AND rt.warehouse_id = ?
+     )
      ORDER BY mt.code ASC`,
-    [warehouseId, warehouseId]
+    [warehouseId]
+  );
+  const items = await loadMovementTypeItems(movementTypes.map((movementType) => movementType.id));
+  return movementTypes.map((movementType) => {
+    const ownItems = items.filter((item) => item.movement_type_id === movementType.id);
+    return { ...movementType, items: ownItems, ...summarizeMovementItems(ownItems) };
+  });
+}
+
+// Screen fields assigned to one movement type, split into { selection, input } in sequence
+// order. `param` is the form/query name the movement screen uses for the field.
+async function loadMovementScreenDesign(movementTypeId) {
+  const fields = await dbAll(
+    `SELECT m.id, m.movement_type_id, m.screen_field_id, m.sequence, m.is_required,
+            f.area, f.code, f.label, f.input_type, f.order_type
+     FROM movement_type_screen_fields m
+     JOIN screen_fields f ON f.id = m.screen_field_id
+     WHERE m.movement_type_id = ?
+     ORDER BY m.sequence ASC, f.sort_order ASC, f.label ASC`,
+    [movementTypeId]
+  );
+  const withParam = fields.map((field) => ({
+    ...field,
+    param: field.area === 'selection' && field.order_type ? 'document' : field.code.toLowerCase()
+  }));
+  return {
+    selection: withParam.filter((field) => field.area === 'selection'),
+    input: withParam.filter((field) => field.area === 'input')
+  };
+}
+
+// Functions assigned to a movement type, in the order they run.
+function loadMovementTypeFunctions(movementTypeId) {
+  return dbAll(
+    `SELECT m.id, m.function_id, m.sequence, f.code, f.label, f.description
+     FROM movement_type_functions m
+     JOIN movement_functions f ON f.id = m.function_id
+     WHERE m.movement_type_id = ? AND f.is_active = 1
+     ORDER BY m.sequence ASC, f.sort_order ASC`,
+    [movementTypeId]
+  );
+}
+
+// Checks a movement's functions can run, before anything is posted. Returns an error message or ''.
+async function checkMovementFunctions(functions, posting) {
+  for (const movementFunction of functions) {
+    if (movementFunction.code === 'CREATE_BATCH' && posting.batch) {
+      const existing = await dbGet(
+        'SELECT id FROM batches WHERE product_id = ? AND UPPER(batch_number) = ?',
+        [posting.productId, posting.batch]
+      );
+      if (existing) return `Batch ${posting.batch} already exists for product ${posting.productCode}.`;
+    }
+  }
+  return '';
+}
+
+const postingNumberLabel = (number) => `P${String(number).padStart(8, '0')}`;
+
+// Writes the lines of one posting to the posting log under a new posting number; returns its label.
+async function logPostings(lines) {
+  if (!lines.length) return '';
+  const { next } = await dbGet('SELECT COALESCE(MAX(posting_number), 0) + 1 AS next FROM posting_log');
+  for (const line of lines) {
+    await dbRun(
+      `INSERT INTO posting_log (posting_number, posting_type, warehouse_id, movement_type_id, order_type, order_id, document_number,
+                                product_id, batch, quantity, uom, source_resource_id, destination_resource_id, reference, posted_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [next, line.postingType, line.warehouseId, line.movementTypeId || null, line.orderType || '', line.orderId || null,
+        line.documentNumber || '', line.productId || null, line.batch || '', line.quantity, line.uom || '',
+        line.sourceId || null, line.destinationId || null, line.reference || '', line.userId || null]
+    );
+  }
+  return postingNumberLabel(next);
+}
+
+// Runs a movement's functions after its posting succeeded. Returns short result messages.
+async function runMovementFunctions(functions, posting) {
+  const results = [];
+  for (const movementFunction of functions) {
+    if (movementFunction.code === 'CREATE_BATCH') {
+      const created = await dbRun(
+        `INSERT INTO batches (batch_number, product_id, quantity, uom, warehouse_id, movement_type_id, order_id,
+                              document_number, source_resource_id, destination_resource_id, details, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [posting.batch || '', posting.productId, posting.quantity, posting.uom, posting.warehouseId, posting.movementTypeId,
+          posting.orderId, posting.documentNumber, posting.sourceId, posting.destinationId,
+          JSON.stringify(posting.inputs), posting.userId]
+      );
+      // Without a Batch entered, the batch is numbered from its id: B00000001, B00000002, …
+      let batchNumber = posting.batch;
+      if (!batchNumber) {
+        batchNumber = `B${String(created.id).padStart(8, '0')}`;
+        await dbRun('UPDATE batches SET batch_number = ? WHERE id = ?', [batchNumber, created.id]);
+      }
+      // Stock posted by this movement is kept under the batch just created.
+      posting.batch = batchNumber;
+      results.push(`Batch ${batchNumber} created.`);
+    }
+  }
+  return results;
+}
+
+// The order type of a movement type follows its order-linked selection field (Goods Receipt / Goods Issue).
+function syncMovementOrderType(movementTypeId) {
+  return dbRun(
+    `UPDATE movement_types SET order_type = COALESCE((
+       SELECT f.order_type FROM movement_type_screen_fields m
+       JOIN screen_fields f ON f.id = m.screen_field_id
+       WHERE m.movement_type_id = ? AND f.area = 'selection' AND f.order_type != ''
+       ORDER BY m.sequence ASC LIMIT 1
+     ), '') WHERE id = ?`,
+    [movementTypeId, movementTypeId]
   );
 }
 
@@ -891,7 +1271,7 @@ function countNumber(count) {
   return `${count.count_type}-${String(count.id).padStart(6, '0')}`;
 }
 
-// Storage resources that can hold stock (their category allows the 'inventory' action),
+// Storage spaces that can hold stock (their category allows the 'inventory' action),
 // limited to the warehouses the user has access to.
 async function loadCountableResources(userId) {
   const access = await getWarehouseAccess(userId);
@@ -1009,12 +1389,334 @@ app.get('/transactions', ensureAuthenticated, async (req, res) => {
   }
 });
 
+// Stock inquiries in the current transaction warehouse: where a product is (by space),
+// and what a space holds (by product). Read-only, open to everyone with warehouse access.
+const stockSearches = {
+  product: { title: 'Search by Product', field: 'Product', param: 'product' },
+  space: { title: 'Search by Space', field: 'Space', param: 'space' }
+};
+
+app.get('/transactions/stock/:by', ensureAuthenticated, async (req, res) => {
+  const search = stockSearches[req.params.by];
+  if (!search) {
+    return res.redirect('/transactions');
+  }
+
+  try {
+    const { warehouses, warehouse } = await resolveTransactionWarehouse(req);
+    if (!warehouse) {
+      return renderWarehousePicker(req, res, warehouses);
+    }
+
+    const code = String(req.query[search.param] || '').trim().toUpperCase();
+    const isProductSearch = req.params.by === 'product';
+
+    const options = isProductSearch
+      ? await dbAll(`SELECT code AS value, name AS detail FROM products WHERE is_active = 1 ORDER BY code ASC`)
+      : (await dbAll(
+          `SELECT r.code, r.name, rt.name AS resource_type_name
+           FROM resources r
+           LEFT JOIN resource_types rt ON rt.id = r.resource_type_id
+           WHERE r.is_active = 1 AND r.warehouse_id = ?
+           ORDER BY r.code ASC`,
+          [warehouse.id]
+        )).map((space) => ({ value: space.code, detail: (space.name !== space.code ? space.name + ' · ' : '') + (space.resource_type_name || '') }));
+
+    let found = null;
+    let rows = [];
+    let errorMessage = '';
+    if (code) {
+      if (isProductSearch) {
+        found = await dbGet(`SELECT id, code, name, base_uom FROM products WHERE UPPER(code) = ?`, [code]);
+        if (found) {
+          rows = await dbAll(
+            `SELECT r.code AS space_code, r.name AS space_name, rt.name AS space_type_name,
+                    i.batch, i.quantity, COALESCE(NULLIF(i.uom, ''), p.base_uom, '') AS uom
+             FROM inventory i
+             JOIN resources r ON r.id = i.resource_id
+             JOIN products p ON p.id = i.product_id
+             LEFT JOIN resource_types rt ON rt.id = r.resource_type_id
+             WHERE i.product_id = ? AND r.warehouse_id = ? AND i.quantity > 0
+             ORDER BY r.code ASC, i.batch ASC`,
+            [found.id, warehouse.id]
+          );
+        } else {
+          errorMessage = `Product ${code} was not found.`;
+        }
+      } else {
+        const spaces = await dbAll(
+          `SELECT r.id, r.code, r.name, rt.name AS resource_type_name
+           FROM resources r
+           LEFT JOIN resource_types rt ON rt.id = r.resource_type_id
+           WHERE r.warehouse_id = ? AND UPPER(r.code) = ?`,
+          [warehouse.id, code]
+        );
+        if (spaces.length) {
+          found = { code: spaces[0].code, name: spaces[0].name, types: [...new Set(spaces.map((space) => space.resource_type_name).filter(Boolean))].join(', ') };
+          rows = await dbAll(
+            `SELECT p.code AS product_code, p.name AS product_name,
+                    i.batch, i.quantity, COALESCE(NULLIF(i.uom, ''), p.base_uom, '') AS uom
+             FROM inventory i
+             JOIN products p ON p.id = i.product_id
+             WHERE i.resource_id IN (${spaces.map(() => '?').join(', ')}) AND i.quantity > 0
+             ORDER BY p.code ASC, i.batch ASC`,
+            spaces.map((space) => space.id)
+          );
+        } else {
+          errorMessage = `Space ${code} was not found in warehouse ${warehouse.code}.`;
+        }
+      }
+    }
+
+    // Totals per unit of measure (a space can hold products in different units).
+    const totals = Object.entries(rows.reduce((sum, row) => {
+      sum[row.uom] = (sum[row.uom] || 0) + row.quantity;
+      return sum;
+    }, {})).map(([uom, quantity]) => ({ uom, quantity: roundQuantity(quantity) }));
+
+    return res.render('transaction_stock_search', {
+      pageTitle: search.title,
+      user: req.session.user,
+      warehouse,
+      by: req.params.by,
+      search,
+      code,
+      options,
+      found,
+      rows,
+      totals,
+      successMessage: '',
+      errorMessage
+    });
+  } catch (error) {
+    console.error('Stock search error:', error.message);
+    return res.redirect('/transactions?error=' + encodeURIComponent('Unable to search stock.'));
+  }
+});
+
+// Orders group on Transactions: look up an outbound delivery in the current warehouse; once it is
+// Completed (fully dispatched) it can be handed to a truck and marked Delivered, and its Bill of
+// Lading printed.
+// Goods receipts are shown the same way (purchase order details) without the delivery steps.
+const goodsIssueOrderPath = '/transactions/orders/goods-issue';
+const transactionOrderKinds = {
+  'goods-issue': { code: 'GI', title: 'Goods Issue' },
+  'goods-receipt': { code: 'GR', title: 'Goods Receipt' }
+};
+
+const loadGoodsIssueOrder = (where, params) => loadTransactionOrder('GI', where, params);
+
+async function loadTransactionOrder(orderType, where, params) {
+  const order = await dbGet(
+    `SELECT o.*, p.code AS partner_code, p.name AS partner_name, p.address AS partner_address, p.city AS partner_city,
+            p.postal_code AS partner_postal_code, p.country AS partner_country, p.phone AS partner_phone,
+            p.tax_number AS partner_tax_number, w.code AS warehouse_code, w.name AS warehouse_name,
+            w.address AS warehouse_address, u.full_name AS delivered_by_name
+     FROM orders o
+     LEFT JOIN partners p ON p.id = o.partner_id
+     LEFT JOIN warehouses w ON w.id = o.warehouse_id
+     LEFT JOIN users u ON u.id = o.delivered_by
+     WHERE o.order_type = ? AND ${where}`,
+    [orderType, ...params]
+  );
+  if (!order) return null;
+  order.items = await dbAll(
+    `SELECT i.*, pr.code AS product_code, pr.name AS product_name
+     FROM order_items i LEFT JOIN products pr ON pr.id = i.product_id
+     WHERE i.order_id = ? ORDER BY i.item_number ASC`,
+    [order.id]
+  );
+  return order;
+}
+
+app.get('/transactions/orders/:kind', ensureAuthenticated, async (req, res) => {
+  const kind = transactionOrderKinds[req.params.kind];
+  if (!kind) {
+    return res.redirect('/transactions');
+  }
+  const orderConfig = orderTypes.find((type) => type.code === kind.code);
+  try {
+    const { warehouses, warehouse } = await resolveTransactionWarehouse(req);
+    if (!warehouse) {
+      return renderWarehousePicker(req, res, warehouses);
+    }
+
+    const documentNumber = String(req.query.document || '').trim().toUpperCase();
+    // Goods issues waiting for a truck (Completed) come first; goods receipts still to receive first.
+    const firstStatuses = kind.code === 'GI' ? ['Completed'] : ['Open', 'In Progress'];
+    const options = (await dbAll(
+      `SELECT o.document_number, o.status, o.planned_date, p.name AS partner_name
+       FROM orders o LEFT JOIN partners p ON p.id = o.partner_id
+       WHERE o.order_type = ? AND o.warehouse_id = ? AND o.status != 'Cancelled'
+       ORDER BY CASE WHEN o.status IN (${firstStatuses.map(() => '?').join(', ')}) THEN 0 ELSE 1 END, o.planned_date ASC, o.document_number ASC`,
+      [kind.code, warehouse.id, ...firstStatuses]
+    )).map((order) => ({ value: order.document_number, detail: [order.partner_name, order.planned_date, order.status].filter(Boolean).join(' · ') }));
+
+    let order = null;
+    let errorMessage = req.query.error || '';
+    if (documentNumber) {
+      order = await loadTransactionOrder(kind.code, 'o.document_number = ? AND o.warehouse_id = ?', [documentNumber, warehouse.id]);
+      if (!order) errorMessage = `${orderConfig.documentLabel} ${documentNumber} was not found in warehouse ${warehouse.code}.`;
+    }
+
+    return res.render('transaction_order', {
+      pageTitle: kind.title,
+      user: req.session.user,
+      warehouse,
+      documentNumber,
+      options,
+      order,
+      kind,
+      orderConfig,
+      basePath: `/transactions/orders/${req.params.kind}`,
+      successMessage: req.query.success || '',
+      errorMessage
+    });
+  } catch (error) {
+    console.error('Transaction order error:', error.message);
+    return res.redirect('/transactions?error=' + encodeURIComponent('Unable to load the order.'));
+  }
+});
+
+app.post(`${goodsIssueOrderPath}/:id/deliver`, ensureAuthenticated, async (req, res) => {
+  const back = (kind, message, document = '') => res.redirect(`${goodsIssueOrderPath}?${document ? `document=${encodeURIComponent(document)}&` : ''}${kind}=${encodeURIComponent(message)}`);
+  if (!userHasAnyRole(req.session.user.roles, movementRoles)) {
+    return back('error', 'You do not have permission to deliver outbound deliveries.');
+  }
+  try {
+    const { warehouse } = await resolveTransactionWarehouse(req);
+    const order = warehouse ? await loadGoodsIssueOrder('o.id = ? AND o.warehouse_id = ?', [Number(req.params.id), warehouse.id]) : null;
+    if (!order) {
+      return back('error', 'That outbound delivery was not found in this warehouse.');
+    }
+    const truckNumber = String(req.body.truck_number || '').trim().toUpperCase();
+    if (order.status !== 'Completed') {
+      return back('error', `Outbound delivery ${order.document_number} is ${order.status.toLowerCase()}; only completed deliveries can be delivered.`, order.document_number);
+    }
+    if (!truckNumber) {
+      return back('error', 'Enter the truck number.', order.document_number);
+    }
+    await dbRun(
+      `UPDATE orders SET status = 'Delivered', truck_number = ?, delivered_at = datetime('now', 'localtime'), delivered_by = ? WHERE id = ?`,
+      [truckNumber, req.session.user.id, order.id]
+    );
+    return back('success', `Outbound delivery ${order.document_number} delivered on truck ${truckNumber}.`, order.document_number);
+  } catch (error) {
+    console.error('Deliver goods issue error:', error.message);
+    return back('error', 'Unable to deliver the outbound delivery.');
+  }
+});
+
+app.get(`${goodsIssueOrderPath}/:id/bill-of-lading`, ensureAuthenticated, async (req, res) => {
+  try {
+    const { warehouse } = await resolveTransactionWarehouse(req);
+    const order = warehouse ? await loadGoodsIssueOrder('o.id = ? AND o.warehouse_id = ?', [Number(req.params.id), warehouse.id]) : null;
+    if (!order) {
+      return res.redirect(`${goodsIssueOrderPath}?error=${encodeURIComponent('That outbound delivery was not found in this warehouse.')}`);
+    }
+    if (!['Completed', 'Delivered'].includes(order.status)) {
+      return res.redirect(`${goodsIssueOrderPath}?document=${encodeURIComponent(order.document_number)}&error=${encodeURIComponent('The Bill of Lading can be printed once the delivery is completed.')}`);
+    }
+    const totals = Object.entries(order.items.reduce((sum, item) => {
+      const uom = item.uom || '';
+      sum[uom] = (sum[uom] || 0) + item.processed_quantity;
+      return sum;
+    }, {})).map(([uom, quantity]) => ({ uom, quantity: roundQuantity(quantity) }));
+    return res.render('bill_of_lading', {
+      pageTitle: `Bill of Lading ${order.document_number}`,
+      order,
+      totals,
+      printedAt: new Date().toLocaleString('en-GB'),
+      printedBy: req.session.user.full_name
+    });
+  } catch (error) {
+    console.error('Bill of lading error:', error.message);
+    return res.status(500).send('Unable to print the Bill of Lading.');
+  }
+});
+
 // Statuses of orders that can still be worked on in a movement.
 const workableOrderStatuses = ['Open', 'In Progress'];
 
+// Looks up an order the movement can be worked against in this warehouse, with its items.
+// Returns { order, items } or { error } when the order is unknown, elsewhere, or closed.
+async function findWorkableOrder(orderConfig, warehouse, documentNumber, movementType = null) {
+  const found = await dbGet(
+    `SELECT o.*, p.code AS partner_code, p.name AS partner_name, w.code AS warehouse_code
+     FROM orders o
+     LEFT JOIN partners p ON p.id = o.partner_id
+     LEFT JOIN warehouses w ON w.id = o.warehouse_id
+     WHERE o.order_type = ? AND o.document_number = ?`,
+    [orderConfig.code, documentNumber]
+  );
+
+  if (!found) {
+    return { error: `${orderConfig.documentLabel} ${documentNumber} was not found.` };
+  }
+  if (found.warehouse_id !== warehouse.id) {
+    return { error: `${orderConfig.documentLabel} ${documentNumber} belongs to warehouse ${found.warehouse_code}, not ${warehouse.code}.` };
+  }
+  if (!workableOrderStatuses.includes(found.status)) {
+    return { error: `${orderConfig.documentLabel} ${documentNumber} is ${found.status.toLowerCase()} and cannot be used.` };
+  }
+
+  const items = await dbAll(
+    `SELECT i.*, pr.code AS product_code, pr.name AS product_name
+     FROM order_items i
+     LEFT JOIN products pr ON pr.id = i.product_id
+     WHERE i.order_id = ?
+     ORDER BY i.item_number ASC`,
+    [found.id]
+  );
+  if (!movementType) return { order: found, items };
+  const flow = await applyOrderFlowStep(orderConfig, warehouse, movementType, items);
+  return { order: found, items, flow };
+}
+
+// The movements of an order type in a warehouse form its flow, in movement type code order
+// (e.g. 005 Picking → 006 Staging → 007 Dispatch). Each step can process only what the step
+// before it has processed, and only the last step completes the order.
+async function loadOrderFlow(orderConfig, warehouseId) {
+  return (await loadWarehouseMovementTypes(warehouseId)).filter((movementType) => movementType.order_type === orderConfig.code);
+}
+
+// Sets each item's processed_quantity to what this movement (step) has processed and
+// step_limit to what it may process, keeping the order's own figure as order_processed.
+async function applyOrderFlowStep(orderConfig, warehouse, movementType, items) {
+  const flow = await loadOrderFlow(orderConfig, warehouse.id);
+  const index = flow.findIndex((step) => step.id === movementType.id);
+  const previous = index > 0 ? flow[index - 1] : null;
+  const isLast = index === -1 || index === flow.length - 1;
+  const rows = items.length
+    ? await dbAll(
+      `SELECT order_item_id, movement_type_id, quantity FROM order_item_steps
+       WHERE order_item_id IN (${items.map(() => '?').join(', ')})`,
+      items.map((item) => item.id)
+    )
+    : [];
+  // A step has processed at least what the order shows as done (the last step's quantity).
+  const doneBy = (item, step) => {
+    const row = rows.find((candidate) => candidate.order_item_id === item.id && candidate.movement_type_id === step.id);
+    return roundQuantity(Math.max(row ? row.quantity : 0, item.processed_quantity));
+  };
+  items.forEach((item) => {
+    item.order_processed = item.processed_quantity;
+    item.step_limit = previous ? Math.min(doneBy(item, previous), item.quantity) : item.quantity;
+    item.processed_quantity = isLast ? item.processed_quantity : doneBy(item, movementType);
+  });
+  return { isLast, previous, next: index >= 0 && !isLast ? flow[index + 1] : null };
+}
+
+// An order item fits a batch when no batch is given, the item has no batch, or they are equal.
+const batchMatches = (item, batch) => !batch || !item.batch || String(item.batch).toUpperCase() === batch;
+
+const roundQuantity = (value) => Number(value.toFixed(3));
+// Open for the current step: what it may process (see applyOrderFlowStep) less what it has.
+const openQuantityOf = (item) => roundQuantity(Math.max((item.step_limit ?? item.quantity) - item.processed_quantity, 0));
+
 // Movement screen. A movement type linked to an order type first asks for the order
 // (purchase order for goods receipts, outbound delivery for goods issues) via
-// ?document=; posting the movement itself is not set up yet.
+// ?document=, then lets the user post product quantities against its open items.
 app.get('/transactions/movements/:id', ensureAuthenticated, async (req, res) => {
   const backWithError = (message) => res.redirect('/transactions?error=' + encodeURIComponent(message));
   if (!userHasAnyRole(req.session.user.roles, movementRoles)) {
@@ -1032,12 +1734,22 @@ app.get('/transactions/movements/:id', ensureAuthenticated, async (req, res) => 
       return backWithError('That movement type is not available in this warehouse.');
     }
 
-    const orderConfig = orderTypes.find((type) => type.code === movementType.order_type) || null;
+    const screen = await loadMovementScreenDesign(movementType.id);
+    const orderField = screen.selection.find((field) => field.order_type);
+    const orderConfig = orderField ? orderTypes.find((type) => type.code === orderField.order_type) || null : null;
     let openOrders = [];
     let order = null;
     let items = [];
+    let flow = null;
     let orderError = '';
     const documentNumber = String(req.query.document || '').trim().toUpperCase();
+
+    // Values entered for the other selection fields (e.g. Batch), keyed by field code.
+    const selectionValues = {};
+    screen.selection.filter((field) => !field.order_type).forEach((field) => {
+      selectionValues[field.code] = String(req.query[field.param] || '').trim().toUpperCase();
+    });
+    const missingSelections = screen.selection.filter((field) => !field.order_type && field.is_required && !selectionValues[field.code]);
 
     if (orderConfig) {
       openOrders = await dbAll(
@@ -1049,51 +1761,423 @@ app.get('/transactions/movements/:id', ensureAuthenticated, async (req, res) => 
         [orderConfig.code, warehouse.id, ...workableOrderStatuses]
       );
 
-      if (documentNumber) {
-        const found = await dbGet(
-          `SELECT o.*, p.code AS partner_code, p.name AS partner_name, w.code AS warehouse_code
-           FROM orders o
-           LEFT JOIN partners p ON p.id = o.partner_id
-           LEFT JOIN warehouses w ON w.id = o.warehouse_id
-           WHERE o.order_type = ? AND o.document_number = ?`,
-          [orderConfig.code, documentNumber]
-        );
-
-        if (!found) {
-          orderError = `${orderConfig.documentLabel} ${documentNumber} was not found.`;
-        } else if (found.warehouse_id !== warehouse.id) {
-          orderError = `${orderConfig.documentLabel} ${documentNumber} belongs to warehouse ${found.warehouse_code}, not ${warehouse.code}.`;
-        } else if (!workableOrderStatuses.includes(found.status)) {
-          orderError = `${orderConfig.documentLabel} ${documentNumber} is ${found.status.toLowerCase()} and cannot be used.`;
-        } else {
-          order = found;
-          items = await dbAll(
-            `SELECT i.*, pr.code AS product_code, pr.name AS product_name
-             FROM order_items i
-             LEFT JOIN products pr ON pr.id = i.product_id
-             WHERE i.order_id = ?
-             ORDER BY i.item_number ASC`,
-            [order.id]
-          );
-        }
+      if (documentNumber && missingSelections.length) {
+        orderError = `Enter ${missingSelections.map((field) => field.label).join(', ')} as well.`;
+      } else if (documentNumber) {
+        const lookup = await findWorkableOrder(orderConfig, warehouse, documentNumber, movementType);
+        orderError = lookup.error || '';
+        order = lookup.order || null;
+        items = lookup.items || [];
+        flow = lookup.flow || null;
       }
     }
 
+    // Products that still have an open quantity on the order (for a selected batch: items of
+    // that batch or without a batch), for the posting form.
+    const selectedBatch = selectionValues.BATCH || '';
+    const openProducts = [];
+    items.forEach((item) => {
+      const open = openQuantityOf(item);
+      if (!open || !item.product_code || !batchMatches(item, selectedBatch)) return;
+      const existing = openProducts.find((product) => product.code === item.product_code);
+      if (existing) {
+        existing.open = roundQuantity(existing.open + open);
+      } else {
+        openProducts.push({ code: item.product_code, name: item.product_name || '', uom: item.uom || '', open });
+      }
+    });
+
+    // The screen has two steps, both from the movement type's screen design: the selection
+    // fields first, then the input fields. With an order selection field the selection is done
+    // once a workable order is found; otherwise once the selection form is submitted
+    // (?selected=1) with every required selection field filled. No selection fields → straight to inputs.
+    let selectionStep;
+    if (orderConfig) {
+      selectionStep = !order;
+    } else if (!screen.selection.length) {
+      selectionStep = false;
+    } else if (req.query.selected === '1' && missingSelections.length) {
+      selectionStep = true;
+      orderError = `Enter ${missingSelections.map((field) => field.label).join(', ')}.`;
+    } else {
+      selectionStep = req.query.selected !== '1';
+    }
+
+    // Values the input fields offer, from the movement type's source space type and the selection
+    // (see takesFromSourceStock). The page narrows them further as the operator fills fields in.
+    const fromStock = takesFromSourceStock(orderConfig);
+    const allSourceSpaces = await loadMovementSpaces(movementType, warehouse.id, 'source');
+    let sourceStock = fromStock ? await loadSourceStock(movementType, warehouse.id, selectedBatch) : [];
+    let productOptions;
+    if (!fromStock) {
+      productOptions = openProducts;
+    } else if (orderConfig) {
+      const openCodes = new Set(openProducts.map((product) => product.code));
+      sourceStock = sourceStock.filter((row) => openCodes.has(row.product));
+      productOptions = openProducts.filter((product) => sourceStock.some((row) => row.product === product.code));
+    } else {
+      productOptions = [];
+      sourceStock.forEach((row) => {
+        if (!productOptions.some((product) => product.code === row.product)) {
+          productOptions.push({ code: row.product, name: row.product_name || '', uom: row.uom || '', open: null });
+        }
+      });
+    }
+    const sourceSpaces = fromStock
+      ? allSourceSpaces.filter((space) => sourceStock.some((row) => row.space === space.code))
+      : allSourceSpaces;
+    const batchOptions = [...new Set((fromStock
+      ? sourceStock.map((row) => row.batch)
+      : items.filter((item) => openQuantityOf(item) > 0).map((item) => item.batch)
+    ).filter(Boolean).map((batch) => String(batch).toUpperCase()))].sort();
+    // Outbound delivery: for each item, the source space of this movement holding the most of its
+    // product (of the item's batch, when it has one), so the operator knows where to take it from.
+    const itemSpaces = {};
+    if (order && orderConfig.code === 'GI') {
+      const stock = await loadSourceStock(movementType, warehouse.id);
+      items.forEach((item) => {
+        const best = stock
+          .filter((row) => row.product === item.product_code && (!item.batch || String(row.batch).toUpperCase() === String(item.batch).toUpperCase()))
+          .reduce((top, row) => (!top || row.quantity > top.quantity ? row : top), null);
+        if (best) itemSpaces[item.id] = { code: best.space, quantity: best.quantity, uom: best.uom };
+      });
+    }
+
+    // Order lines (product, batch, open) so a goods receipt can narrow Batch by Product.
+    const orderLines = items
+      .filter((item) => item.product_code && openQuantityOf(item) > 0)
+      .map((item) => ({ product: item.product_code, batch: String(item.batch || '').toUpperCase(), open: openQuantityOf(item), uom: item.uom || '' }));
+
     return res.render('transaction_movement', {
+      selectionStep,
+      productOptions,
+      sourceSpaces,
+      batchOptions,
+      movementOptions: { fromStock, hasOrder: Boolean(order), stock: sourceStock, orderLines },
+      movementFunctions: await loadMovementTypeFunctions(movementType.id),
+      hasScreenDesign: Boolean(screen.selection.length || screen.input.length),
       pageTitle: `${movementType.code} ${movementType.name}`,
       user: req.session.user,
       warehouse,
       movementType: withOrderTypeLabel(movementType),
       orderConfig,
+      screen,
+      selectionValues,
+      destinationResources: screen.input.some((field) => field.code === 'DEST_RESOURCE')
+        ? await loadDestinationResources(movementType, warehouse.id)
+        : [],
+      // Posting against an order needs both a Product and a Quantity input field.
+      postable: ['PRODUCT', 'QUANTITY'].every((code) => screen.input.some((field) => field.code === code)),
       openOrders,
       documentNumber,
       order,
       items,
-      orderError
+      flow,
+      openQuantityOf,
+      openProducts,
+      itemSpaces,
+      orderError,
+      successMessage: req.query.success || '',
+      errorMessage: req.query.error || ''
     });
   } catch (error) {
     console.error('Load movement error:', error.message);
     return res.status(500).send('Unable to load the movement.');
+  }
+});
+
+// Posts a movement. With an order (goods receipt / goods issue) the quantity is spread over the
+// product's open items in item order and may not exceed what is still open; without one the
+// product is simply moved. Stock is taken from the source and put into the destination space,
+// and the posting is written to the posting log.
+app.post('/transactions/movements/:id/post', ensureAuthenticated, async (req, res) => {
+  const movementPath = `/transactions/movements/${Number(req.params.id)}`;
+  const documentNumber = String(req.body.document || '').trim().toUpperCase();
+  // Values of the non-order selection fields, carried back so the selection stays in place.
+  let selectionQuery = '';
+  // Order movements go back to their order; others back to their input step with the selection kept.
+  let withOrder = true;
+  const backTo = (kind, message, keepDocument = true) => {
+    let query = '';
+    if (withOrder && keepDocument && documentNumber) query = `document=${encodeURIComponent(documentNumber)}&${selectionQuery}`;
+    if (!withOrder && keepDocument) query = `selected=1&${selectionQuery}`;
+    return res.redirect(`${movementPath}?${query}${kind}=${encodeURIComponent(message)}`);
+  };
+
+  if (!userHasAnyRole(req.session.user.roles, movementRoles)) {
+    return res.redirect('/transactions?error=' + encodeURIComponent('You do not have permission to perform stock movements.'));
+  }
+
+  try {
+    const { warehouse } = await resolveTransactionWarehouse(req);
+    if (!warehouse) {
+      return res.redirect('/transactions?error=' + encodeURIComponent('Select a warehouse first.'));
+    }
+
+    const movementType = (await loadWarehouseMovementTypes(warehouse.id)).find((candidate) => candidate.id === Number(req.params.id));
+    if (!movementType) {
+      return res.redirect('/transactions?error=' + encodeURIComponent('That movement type is not available in this warehouse.'));
+    }
+
+    const screen = await loadMovementScreenDesign(movementType.id);
+    const orderField = screen.selection.find((field) => field.order_type);
+    const orderConfig = orderField ? orderTypes.find((type) => type.code === orderField.order_type) : null;
+    // Movements without a Goods Receipt / Goods Issue selection field post without an order.
+    withOrder = Boolean(orderConfig);
+    if (orderConfig && !documentNumber) {
+      return backTo('error', `Enter the ${orderConfig.documentLabel.toLowerCase()} number first.`, false);
+    }
+    if (!screen.input.some((field) => field.code === 'PRODUCT') || !screen.input.some((field) => field.code === 'QUANTITY')) {
+      return backTo('error', 'Add Product and Quantity input fields to this movement type\'s screen design to post it.', false);
+    }
+
+    const valueOf = (field) => String(req.body[field.param] || '').trim().toUpperCase();
+    const otherSelections = screen.selection.filter((field) => !field.order_type);
+    selectionQuery = otherSelections
+      .filter((field) => valueOf(field))
+      .map((field) => `${field.param}=${encodeURIComponent(valueOf(field))}&`)
+      .join('');
+    const missing = [...otherSelections, ...screen.input].find((field) => field.is_required && !valueOf(field));
+    if (missing && !['PRODUCT', 'QUANTITY'].includes(missing.code)) {
+      return backTo('error', `Enter ${missing.label}.`);
+    }
+
+    let order = null;
+    let items = [];
+    let flow = null;
+    if (orderConfig) {
+      const lookup = await findWorkableOrder(orderConfig, warehouse, documentNumber, movementType);
+      if (lookup.error) {
+        return backTo('error', lookup.error, false);
+      }
+      ({ order, items, flow } = lookup);
+    }
+
+    const productInput = String(req.body.product || '').trim().toUpperCase();
+    const quantity = Number(req.body.quantity);
+    if (!productInput) {
+      return backTo('error', 'Scan or select a product.');
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return backTo('error', 'Quantity must be greater than zero.');
+    }
+
+    // Batch comes from the Batch input field, else from the Batch selection field.
+    const batchFields = [...screen.input, ...otherSelections].filter((field) => field.code === 'BATCH');
+    const batch = batchFields.map(valueOf).find(Boolean) || '';
+
+    // Destination space, when the screen design asks for one: must be a destination of this movement type here.
+    const destinationField = screen.input.find((field) => field.code === 'DEST_RESOURCE');
+    const destinationInput = destinationField ? valueOf(destinationField) : '';
+    let destination = null;
+    if (destinationInput) {
+      const allowed = await loadDestinationResources(movementType, warehouse.id);
+      destination = allowed.find((resource) => String(resource.code).toUpperCase() === destinationInput);
+      if (!destination) {
+        return backTo('error', `${destinationInput} is not a destination space for this movement in warehouse ${warehouse.code}.`);
+      }
+    } else {
+      // Without a Destination Space entered, stock goes to the movement's only destination space here (if it has just one).
+      const candidates = await loadDestinationResources(movementType, warehouse.id);
+      if (candidates.length === 1) {
+        [destination] = candidates;
+      }
+    }
+
+    // Source space, when the screen design asks for one: must be a space of this movement type's source space types here.
+    const sourceField = screen.input.find((field) => field.code === 'SOURCE_RESOURCE');
+    const sourceInput = sourceField ? valueOf(sourceField) : '';
+    let source = null;
+    if (sourceInput) {
+      const allowed = await loadMovementSpaces(movementType, warehouse.id, 'source');
+      source = allowed.find((space) => String(space.code).toUpperCase() === sourceInput);
+      if (!source) {
+        return backTo('error', `${sourceInput} is not a source space for this movement in warehouse ${warehouse.code}.`);
+      }
+    }
+
+    if (source && destination && source.id === destination.id) {
+      return backTo('error', 'The source and destination space cannot be the same.');
+    }
+
+    // With an order the product must be open on it; without one it just has to exist.
+    let productItems = [];
+    let productId;
+    let uom;
+    if (order) {
+      productItems = items.filter((item) => String(item.product_code || '').toUpperCase() === productInput && batchMatches(item, batch));
+      if (!productItems.length) {
+        const withBatch = batch ? ` with batch ${batch}` : '';
+        return backTo('error', `Product ${productInput}${withBatch} is not on ${orderConfig.documentLabel.toLowerCase()} ${order.document_number}.`);
+      }
+
+      productId = productItems[0].product_id;
+      uom = productItems[0].uom || '';
+      const totalOpen = roundQuantity(productItems.reduce((sum, item) => sum + openQuantityOf(item), 0));
+      if (!totalOpen) {
+        const waiting = flow && flow.previous && productItems.some((item) => item.processed_quantity < item.quantity);
+        return backTo('error', waiting
+          ? `Product ${productInput} has nothing ready for ${movementType.name} yet. Post ${flow.previous.name} first.`
+          : `Product ${productInput} has no open quantity on this ${orderConfig.documentLabel.toLowerCase()}.`);
+      }
+      if (roundQuantity(quantity) > totalOpen) {
+        return backTo('error', `Quantity cannot be more than the open quantity of ${totalOpen} ${uom}`.trim() + '.');
+      }
+    } else {
+      const product = await dbGet('SELECT id, base_uom FROM products WHERE UPPER(code) = ?', [productInput]);
+      if (!product) {
+        return backTo('error', `Product ${productInput} was not found.`);
+      }
+      productId = product.id;
+      uom = product.base_uom || '';
+    }
+
+    // A receipt brings stock in, so it needs a space to put it in.
+    const fromStock = takesFromSourceStock(orderConfig);
+    if (!fromStock && !destination) {
+      return backTo('error', 'Enter the Destination Space to receive the stock into.');
+    }
+    // A movement with destination spaces here must say which one, so stock is never lost on the way.
+    // (A movement whose destination type has no spaces here, e.g. out through the gate, only takes stock out.)
+    if (!destination && (await loadDestinationResources(movementType, warehouse.id)).length) {
+      return backTo('error', destinationField
+        ? 'Enter the Destination Space.'
+        : 'This movement has more than one destination space. Add a Destination Space input field to its screen design.');
+    }
+
+    // Stock-based movements (see takesFromSourceStock) can only move what the source spaces hold.
+    let sourceRows = [];
+    if (fromStock) {
+      const where = source ? source.code : 'the source spaces';
+      const withBatch = batch ? ` batch ${batch}` : '';
+      sourceRows = (await loadSourceStock(movementType, warehouse.id, batch))
+        .filter((row) => String(row.product).toUpperCase() === productInput && (!source || row.space === source.code));
+      const available = roundQuantity(sourceRows.reduce((sum, row) => sum + row.quantity, 0));
+      if (!available) {
+        return backTo('error', `There is no stock of ${productInput}${withBatch} in ${where}.`);
+      }
+      if (roundQuantity(quantity) > available) {
+        return backTo('error', `Only ${available} ${uom} of ${productInput}${withBatch} is in ${where}.`.replace(/\s+/g, ' '));
+      }
+    }
+
+    // Functions of the movement type (e.g. Create Batch) run after the posting; check first that
+    // they can, so a posting is never made when its functions would fail.
+    const functions = await loadMovementTypeFunctions(movementType.id);
+    const functionPosting = {
+      batch,
+      productId,
+      productCode: productInput,
+      quantity: roundQuantity(quantity),
+      uom,
+      warehouseId: warehouse.id,
+      movementTypeId: movementType.id,
+      orderId: order ? order.id : null,
+      documentNumber: order ? order.document_number : '',
+      sourceId: source ? source.id : null,
+      destinationId: destination ? destination.id : null,
+      userId: req.session.user.id,
+      // Every input field as entered, so the batch keeps fields added to screen designs later.
+      inputs: screen.input.map((field) => ({ code: field.code, label: field.label, value: String(req.body[field.param] || '').trim() }))
+    };
+    const functionError = await checkMovementFunctions(functions, functionPosting);
+    if (functionError) {
+      return backTo('error', functionError);
+    }
+
+    let nextStatus = '';
+    if (order) {
+      let remaining = roundQuantity(quantity);
+      for (const item of productItems) {
+        if (!remaining) break;
+        const take = Math.min(remaining, openQuantityOf(item));
+        if (!take) continue;
+        const done = roundQuantity(item.processed_quantity + take);
+        await dbRun(
+          `INSERT INTO order_item_steps (order_item_id, movement_type_id, quantity) VALUES (?, ?, ?)
+           ON CONFLICT (order_item_id, movement_type_id) DO UPDATE SET quantity = excluded.quantity`,
+          [item.id, movementType.id, done]
+        );
+        // Only the last step of the flow (e.g. Dispatch) counts as issued / received on the order.
+        if (!flow || flow.isLast) {
+          await dbRun('UPDATE order_items SET processed_quantity = ? WHERE id = ?', [done, item.id]);
+        }
+        remaining = roundQuantity(remaining - take);
+      }
+
+      const { open_lines: openLines } = await dbGet(
+        'SELECT COUNT(*) AS open_lines FROM order_items WHERE order_id = ? AND processed_quantity < quantity',
+        [order.id]
+      );
+      nextStatus = openLines ? 'In Progress' : 'Completed';
+      await dbRun('UPDATE orders SET status = ? WHERE id = ?', [nextStatus, order.id]);
+    }
+
+    const functionResults = (await runMovementFunctions(functions, functionPosting)).map((result) => ` ${result}`).join('');
+
+    // Stock: take it out of the source spaces (goods issue / stock-based movements), then put
+    // what was moved, or received, into the destination space. A goods issue without a
+    // destination space here (e.g. out through the gate) only takes the stock out.
+    const moved = [];
+    if (fromStock) {
+      let toTake = roundQuantity(quantity);
+      for (const row of sourceRows) {
+        if (!toTake) break;
+        const take = roundQuantity(Math.min(toTake, row.quantity));
+        const left = roundQuantity(row.quantity - take);
+        // A stock line taken out completely is removed, so the space no longer shows the product.
+        if (left > 0) {
+          await dbRun('UPDATE inventory SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [left, row.inventory_id]);
+        } else {
+          await dbRun('DELETE FROM inventory WHERE id = ?', [row.inventory_id]);
+        }
+        moved.push({ batch: row.batch || '', quantity: take, uom: row.uom || uom, sourceId: row.resource_id });
+        toTake = roundQuantity(toTake - take);
+      }
+    } else {
+      // Received stock is kept under the batch entered or created, else the order item's batch.
+      const receivedBatch = functionPosting.batch || productItems.map((item) => item.batch).find(Boolean) || '';
+      moved.push({ batch: String(receivedBatch).toUpperCase(), quantity: roundQuantity(quantity), uom, sourceId: source ? source.id : null });
+    }
+    if (destination) {
+      for (const entry of moved) {
+        await dbRun(
+          `INSERT INTO inventory (warehouse_id, resource_id, product_id, batch, quantity, uom, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT (resource_id, product_id, batch)
+           DO UPDATE SET quantity = ROUND(quantity + excluded.quantity, 3), uom = excluded.uom, updated_at = CURRENT_TIMESTAMP`,
+          [warehouse.id, destination.id, productId, entry.batch, entry.quantity, entry.uom]
+        );
+      }
+    }
+
+    const verb = orderConfig ? orderConfig.processedLabel.replace(/ Qty$/, '') : 'Moved';
+    const posted = `${verb} ${roundQuantity(quantity)} ${uom} of ${productInput}${batch ? ` batch ${batch}` : ''}${source ? ` from ${source.code}` : ''}${destination ? ` to ${destination.code}` : ''}`.replace(/\s+/g, ' ');
+
+    const postingNumber = await logPostings(moved.map((entry) => ({
+      postingType: 'Movement',
+      warehouseId: warehouse.id,
+      movementTypeId: movementType.id,
+      orderType: orderConfig ? orderConfig.code : '',
+      orderId: order ? order.id : null,
+      documentNumber: order ? order.document_number : '',
+      productId,
+      batch: entry.batch,
+      quantity: entry.quantity,
+      uom: entry.uom,
+      sourceId: entry.sourceId,
+      destinationId: destination ? destination.id : null,
+      reference: '',
+      userId: req.session.user.id
+    })));
+    const logged = postingNumber ? ` Posting ${postingNumber}.` : '';
+    if (nextStatus === 'Completed') {
+      return backTo('success', `${posted}. ${orderConfig.documentLabel} ${order.document_number} is now completed.${functionResults}${logged}`, false);
+    }
+    return backTo('success', `${posted}.${functionResults}${logged}`);
+  } catch (error) {
+    console.error('Post movement error:', error.message);
+    return backTo('error', 'Unable to post the movement.');
   }
 });
 
@@ -1287,6 +2371,17 @@ transactionOptions.forEach((option) => {
       );
 
       const number = countNumber({ id: created.id, count_type: option.countType });
+      // The posting log keeps the change the count made to stock.
+      await logPostings([{
+        postingType: option.title,
+        warehouseId: resource.warehouse_id,
+        productId: product.id,
+        quantity: roundQuantity(quantity - systemQuantity),
+        uom,
+        destinationId: resource.id,
+        reference: `${number}: counted ${quantity}, system ${systemQuantity}`,
+        userId: req.session.user.id
+      }]);
       return res.json({
         ok: true,
         message: `${option.title} ${number}: ${product.code} at ${resource.code} updated to ${quantity}${uom ? ' ' + uom : ''}.`
@@ -1506,7 +2601,7 @@ app.get('/resource-types', ensureAuthenticated, async (req, res) => {
     `);
 
     res.render('resource_types', {
-      pageTitle: 'Resource Types',
+      pageTitle: 'Space Types',
       user: req.session.user,
       warehouses,
       resourceCategories,
@@ -1515,8 +2610,65 @@ app.get('/resource-types', ensureAuthenticated, async (req, res) => {
       errorMessage: req.query.error || ''
     });
   } catch (error) {
-    console.error('Load resource types error:', error.message);
-    res.status(500).send('Unable to load resource types.');
+    console.error('Load space types error:', error.message);
+    res.status(500).send('Unable to load space types.');
+  }
+});
+
+// Code 128 (set B) bar/space widths per symbol value; 106 is the stop symbol.
+const code128Patterns = [
+  '212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213',
+  '221312', '231212', '112232', '122132', '122231', '113222', '123122', '123221', '223211', '221132',
+  '221231', '213212', '223112', '312131', '311222', '321122', '321221', '312212', '322112', '322211',
+  '212123', '212321', '232121', '111323', '131123', '131321', '112313', '132113', '132311', '211313',
+  '231113', '231311', '112133', '112331', '132131', '113123', '113321', '133121', '313121', '211331',
+  '231131', '213113', '213311', '213131', '311123', '311321', '331121', '312113', '312311', '332111',
+  '314111', '221411', '431111', '111224', '111422', '121124', '121421', '141122', '141221', '112214',
+  '112412', '122114', '122411', '142112', '142211', '241211', '221114', '413111', '241112', '134111',
+  '111242', '121142', '121241', '114212', '124112', '124211', '411212', '421112', '421211', '212141',
+  '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141',
+  '114131', '311141', '411131', '211412', '211214', '211232', '2331112'
+];
+
+// SVG Code 128 barcode for printable ASCII text (null for anything else), with quiet zones.
+function code128Svg(text, height = 60) {
+  const value = String(text || '');
+  if (!value || /[^\x20-\x7e]/.test(value)) return null;
+  const symbols = [104, ...[...value].map((char) => char.charCodeAt(0) - 32)];
+  const checksum = symbols.reduce((sum, symbol, index) => sum + symbol * (index || 1), 0) % 103;
+  const widths = [...symbols, checksum, 106].map((symbol) => code128Patterns[symbol]).join('');
+  const quiet = 10;
+  let x = quiet;
+  const bars = [];
+  [...widths].forEach((width, index) => {
+    if (index % 2 === 0) bars.push(`<rect x="${x}" y="0" width="${width}" height="${height}"/>`);
+    x += Number(width);
+  });
+  return `<svg class="barcode" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + quiet} ${height}" preserveAspectRatio="none" role="img" aria-label="Barcode ${value.replace(/[<>&"]/g, '')}"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">${bars.join('')}</g></svg>`;
+}
+
+// Printable labels for the spaces given in ?ids=1,2,3: a barcode of the space code (what the
+// transaction screens scan) and the space name.
+app.get('/resources/labels', ensureAuthenticated, async (req, res) => {
+  try {
+    const ids = [...new Set(String(req.query.ids || '').split(',').map(Number).filter((id) => Number.isInteger(id) && id > 0))].slice(0, 5000);
+    const resources = ids.length
+      ? await dbAll(
+        `SELECT r.id, r.code, r.name, w.code AS warehouse_code
+         FROM resources r LEFT JOIN warehouses w ON w.id = r.warehouse_id
+         WHERE r.id IN (${ids.map(() => '?').join(', ')})`,
+        ids
+      )
+      : [];
+    // Keep the order the spaces were listed in on the Space page.
+    resources.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    res.render('resource_labels', {
+      pageTitle: 'Space labels',
+      labels: resources.map((resource) => ({ ...resource, barcode: code128Svg(resource.code) }))
+    });
+  } catch (error) {
+    console.error('Space labels error:', error.message);
+    res.status(500).send('Unable to print the space labels.');
   }
 });
 
@@ -1546,7 +2698,7 @@ app.get('/resources', ensureAuthenticated, async (req, res) => {
     `);
 
     res.render('resources', {
-      pageTitle: 'Resources',
+      pageTitle: 'Spaces',
       user: req.session.user,
       warehouses,
       resourceCategories,
@@ -1556,32 +2708,47 @@ app.get('/resources', ensureAuthenticated, async (req, res) => {
       errorMessage: req.query.error || ''
     });
   } catch (error) {
-    console.error('Load resources error:', error.message);
+    console.error('Load spaces error:', error.message);
     res.status(500).send('Unable to load resources.');
   }
 });
 
-app.get('/movement-types', ensureAuthenticated, async (req, res) => {
+function readMovementTypeHeader(body) {
+  return {
+    name: String(body.name || '').trim(),
+    description: String(body.description || '').trim(),
+    isActive: String(body.is_active ?? '1') === '0' ? 0 : 1
+  };
+}
+
+function readMovementTypeItem(body) {
+  return {
+    sourceResourceTypeId: Number(body.source_resource_type_id),
+    destinationResourceTypeId: Number(body.destination_resource_type_id),
+    priority: Number(body.priority)
+  };
+}
+
+const movementTypesPath = '/movement-types';
+const redirectWithMessage = (res, target, kind, message) => res.redirect(`${target}?${kind}=${encodeURIComponent(message)}`);
+const denyUnlessMovementTypeManager = (req, res, target) => {
+  if (userMayManageUsers(req.session.user.roles)) return false;
+  res.status(403);
+  redirectWithMessage(res, target, 'error', 'You do not have permission to manage movement types.');
+  return true;
+};
+
+app.get(movementTypesPath, ensureAuthenticated, async (req, res) => {
   try {
-    const resourceTypes = await dbAll(`
-      SELECT rt.*, rc.name AS resource_category_name, rc.code AS resource_category_code, w.name AS warehouse_name, w.code AS warehouse_code
-      FROM resource_types rt
-      LEFT JOIN resource_categories rc ON rc.id = rt.resource_category_id
-      LEFT JOIN warehouses w ON w.id = rt.warehouse_id
-      ORDER BY w.code ASC, rc.code ASC, rt.pricing_priority ASC, rt.code ASC
-    `);
     const movementTypes = await dbAll(`
-      SELECT mt.*, src.name AS source_resource_type_name, src.code AS source_resource_type_code, dst.name AS destination_resource_type_name, dst.code AS destination_resource_type_code
+      SELECT mt.*, (SELECT COUNT(*) FROM movement_type_items i WHERE i.movement_type_id = mt.id) AS item_count
       FROM movement_types mt
-      LEFT JOIN resource_types src ON src.id = mt.source_resource_type_id
-      LEFT JOIN resource_types dst ON dst.id = mt.destination_resource_type_id
       ORDER BY mt.code ASC
     `);
 
     res.render('movement_types', {
       pageTitle: 'Movement Types',
       user: req.session.user,
-      resourceTypes,
       movementTypes,
       movementOrderTypes,
       successMessage: req.query.success || '',
@@ -1593,149 +2760,432 @@ app.get('/movement-types', ensureAuthenticated, async (req, res) => {
   }
 });
 
-app.post('/movement-types', ensureAuthenticated, async (req, res) => {
-  if (!userMayManageUsers(req.session.user.roles)) {
-    return res.status(403).redirect('/movement-types?error=You do not have permission to manage movement types.');
-  }
+app.post(movementTypesPath, ensureAuthenticated, async (req, res) => {
+  if (denyUnlessMovementTypeManager(req, res, movementTypesPath)) return;
 
   const code = String(req.body.code || '').trim();
-  const name = String(req.body.name || '').trim();
-  const description = String(req.body.description || '').trim();
-  const sourceResourceTypeId = Number(req.body.source_resource_type_id);
-  const destinationResourceTypeId = Number(req.body.destination_resource_type_id);
+  const header = readMovementTypeHeader(req.body);
 
-  if (!/^\d{3}$/.test(code) || !name || !sourceResourceTypeId || !destinationResourceTypeId) {
-    return res.redirect('/movement-types?error=Movement type code must be a three-digit number along with a name and source/destination resource types.');
-  }
-
-  const { orderType, valid: orderTypeValid } = readMovementOrderType(req.body);
-  if (!orderTypeValid) {
-    return res.redirect('/movement-types?error=Order type must be Goods Receipt or Goods Issue.');
+  if (!/^\d{3}$/.test(code) || !header.name) {
+    return redirectWithMessage(res, movementTypesPath, 'error', 'Movement type ID must be a three-digit number along with a name.');
   }
 
   try {
-    const sourceResourceType = await dbGet('SELECT * FROM resource_types WHERE id = ?', [sourceResourceTypeId]);
-    const destinationResourceType = await dbGet('SELECT * FROM resource_types WHERE id = ?', [destinationResourceTypeId]);
-
-    if (!sourceResourceType || !destinationResourceType) {
-      return res.redirect('/movement-types?error=Selected source or destination resource type was not found.');
-    }
-
     const existing = await dbGet('SELECT id FROM movement_types WHERE code = ?', [code]);
     if (existing) {
-      return res.redirect('/movement-types?error=That movement type code already exists.');
+      return redirectWithMessage(res, movementTypesPath, 'error', 'That movement type ID already exists.');
     }
 
-    await dbRun(
-      'INSERT INTO movement_types (code, name, description, source_resource_type_id, destination_resource_type_id, order_type, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [code, name, description, sourceResourceTypeId, destinationResourceTypeId, orderType, 1]
+    const created = await dbRun(
+      'INSERT INTO movement_types (code, name, description, is_active) VALUES (?, ?, ?, ?)',
+      [code, header.name, header.description, header.isActive]
     );
 
-    return res.redirect('/movement-types?success=Movement type created successfully.');
+    return redirectWithMessage(res, `${movementTypesPath}/${created.id}`, 'success', 'Movement type created. Add its source and destination items and its screen design below.');
   } catch (error) {
     console.error('Create movement type error:', error.message);
-    return res.redirect('/movement-types?error=Unable to create movement type.');
+    return redirectWithMessage(res, movementTypesPath, 'error', 'Unable to create movement type.');
   }
 });
 
-app.post('/movement-types/:id', ensureAuthenticated, async (req, res) => {
-  if (!userMayManageUsers(req.session.user.roles)) {
-    return res.status(403).redirect('/movement-types?error=You do not have permission to manage movement types.');
+app.get(`${movementTypesPath}/:id`, ensureAuthenticated, async (req, res) => {
+  try {
+    const movementType = await dbGet('SELECT * FROM movement_types WHERE id = ?', [Number(req.params.id)]);
+    if (!movementType) {
+      return redirectWithMessage(res, movementTypesPath, 'error', 'Movement type not found.');
+    }
+
+    const items = await loadMovementTypeItems([movementType.id]);
+    const resourceTypes = await dbAll(`
+      SELECT rt.*, rc.name AS resource_category_name, rc.code AS resource_category_code, w.name AS warehouse_name, w.code AS warehouse_code
+      FROM resource_types rt
+      LEFT JOIN resource_categories rc ON rc.id = rt.resource_category_id
+      LEFT JOIN warehouses w ON w.id = rt.warehouse_id
+      ORDER BY w.code ASC, rc.code ASC, rt.pricing_priority ASC, rt.code ASC
+    `);
+    const nextPriority = items.length ? Math.max(...items.map((item) => item.priority)) + 1 : 1;
+    const screen = await loadMovementScreenDesign(movementType.id);
+    const screenFieldCatalog = await dbAll('SELECT * FROM screen_fields WHERE is_active = 1 ORDER BY area ASC, sort_order ASC, label ASC');
+    const movementFunctions = await loadMovementTypeFunctions(movementType.id);
+    const functionCatalog = await dbAll('SELECT * FROM movement_functions WHERE is_active = 1 ORDER BY sort_order ASC, label ASC');
+
+    return res.render('movement_type_detail', {
+      pageTitle: `Movement Type ${movementType.code}`,
+      user: req.session.user,
+      movementType: withOrderTypeLabel(movementType),
+      items,
+      resourceTypes,
+      nextPriority,
+      screen,
+      screenFieldAreas,
+      screenFieldCatalog,
+      movementFunctions,
+      functionCatalog,
+      movementOrderTypes,
+      successMessage: req.query.success || '',
+      errorMessage: req.query.error || ''
+    });
+  } catch (error) {
+    console.error('Load movement type error:', error.message);
+    return res.status(500).send('Unable to load movement type.');
   }
+});
+
+app.post(`${movementTypesPath}/:id`, ensureAuthenticated, async (req, res) => {
+  const detailPath = `${movementTypesPath}/${Number(req.params.id)}`;
+  if (denyUnlessMovementTypeManager(req, res, detailPath)) return;
 
   try {
-    const targetId = Number(req.params.id);
-    const target = await dbGet('SELECT * FROM movement_types WHERE id = ?', [targetId]);
-
+    const target = await dbGet('SELECT * FROM movement_types WHERE id = ?', [Number(req.params.id)]);
     if (!target) {
-      return res.redirect('/movement-types?error=Movement type not found.');
+      return redirectWithMessage(res, movementTypesPath, 'error', 'Movement type not found.');
     }
 
     const submittedCode = String(req.body.code || '').trim();
     if (submittedCode && submittedCode !== target.code) {
-      return res.redirect('/movement-types?error=Movement type code is a key field and cannot be changed.');
+      return redirectWithMessage(res, detailPath, 'error', 'Movement type ID is a key field and cannot be changed.');
     }
 
-    const code = target.code;
-    const name = String(req.body.name || '').trim();
-    const description = String(req.body.description || '').trim();
-    const sourceResourceTypeId = Number(req.body.source_resource_type_id);
-    const destinationResourceTypeId = Number(req.body.destination_resource_type_id);
-
-    if (!code || !name || !sourceResourceTypeId || !destinationResourceTypeId) {
-      return res.redirect('/movement-types?error=Movement type code, name, and source/destination resource types are required.');
-    }
-
-    const { orderType, valid: orderTypeValid } = readMovementOrderType(req.body);
-    if (!orderTypeValid) {
-      return res.redirect('/movement-types?error=Order type must be Goods Receipt or Goods Issue.');
-    }
-
-    const sourceResourceType = await dbGet('SELECT * FROM resource_types WHERE id = ?', [sourceResourceTypeId]);
-    const destinationResourceType = await dbGet('SELECT * FROM resource_types WHERE id = ?', [destinationResourceTypeId]);
-
-    if (!sourceResourceType || !destinationResourceType) {
-      return res.redirect('/movement-types?error=Selected source or destination resource type was not found.');
+    const header = readMovementTypeHeader(req.body);
+    if (!header.name) {
+      return redirectWithMessage(res, detailPath, 'error', 'Movement type name is required.');
     }
 
     await dbRun(
-      'UPDATE movement_types SET name = ?, description = ?, source_resource_type_id = ?, destination_resource_type_id = ?, order_type = ? WHERE id = ?',
-      [name, description, sourceResourceTypeId, destinationResourceTypeId, orderType, targetId]
+      'UPDATE movement_types SET name = ?, description = ?, is_active = ? WHERE id = ?',
+      [header.name, header.description, header.isActive, target.id]
     );
 
-    return res.redirect('/movement-types?success=Movement type updated successfully.');
+    return redirectWithMessage(res, detailPath, 'success', 'Movement type header updated.');
   } catch (error) {
     console.error('Update movement type error:', error.message);
-    return res.redirect('/movement-types?error=Unable to update movement type.');
+    return redirectWithMessage(res, detailPath, 'error', 'Unable to update movement type.');
   }
 });
 
-app.post('/movement-types/:id/delete', ensureAuthenticated, async (req, res) => {
-  if (!userMayManageUsers(req.session.user.roles)) {
-    return res.status(403).redirect('/movement-types?error=You do not have permission to manage movement types.');
-  }
+app.post(`${movementTypesPath}/:id/delete`, ensureAuthenticated, async (req, res) => {
+  if (denyUnlessMovementTypeManager(req, res, movementTypesPath)) return;
 
   try {
-    const targetId = Number(req.params.id);
-    const target = await dbGet('SELECT * FROM movement_types WHERE id = ?', [targetId]);
-
+    const target = await dbGet('SELECT * FROM movement_types WHERE id = ?', [Number(req.params.id)]);
     if (!target) {
-      return res.redirect('/movement-types?error=Movement type not found.');
+      return redirectWithMessage(res, movementTypesPath, 'error', 'Movement type not found.');
     }
 
-    await dbRun('DELETE FROM movement_types WHERE id = ?', [targetId]);
-    return res.redirect('/movement-types?success=Movement type deleted successfully.');
+    await dbRun('DELETE FROM movement_type_items WHERE movement_type_id = ?', [target.id]);
+    await dbRun('DELETE FROM movement_type_screen_fields WHERE movement_type_id = ?', [target.id]);
+    await dbRun('DELETE FROM movement_type_functions WHERE movement_type_id = ?', [target.id]);
+    await dbRun('DELETE FROM movement_types WHERE id = ?', [target.id]);
+    return redirectWithMessage(res, movementTypesPath, 'success', 'Movement type deleted successfully.');
   } catch (error) {
     console.error('Delete movement type error:', error.message);
-    return res.redirect('/movement-types?error=Unable to delete movement type.');
+    return redirectWithMessage(res, movementTypesPath, 'error', 'Unable to delete movement type.');
   }
 });
 
-app.post('/movement-types/:id/toggle', ensureAuthenticated, async (req, res) => {
-  if (!userMayManageUsers(req.session.user.roles)) {
-    return res.status(403).redirect('/movement-types?error=You do not have permission to manage movement types.');
-  }
+app.post(`${movementTypesPath}/:id/toggle`, ensureAuthenticated, async (req, res) => {
+  if (denyUnlessMovementTypeManager(req, res, movementTypesPath)) return;
 
   try {
-    const targetId = Number(req.params.id);
-    const target = await dbGet('SELECT * FROM movement_types WHERE id = ?', [targetId]);
-
+    const target = await dbGet('SELECT * FROM movement_types WHERE id = ?', [Number(req.params.id)]);
     if (!target) {
-      return res.redirect('/movement-types?error=Movement type not found.');
+      return redirectWithMessage(res, movementTypesPath, 'error', 'Movement type not found.');
     }
 
     const nextState = target.is_active ? 0 : 1;
-    await dbRun('UPDATE movement_types SET is_active = ? WHERE id = ?', [nextState, targetId]);
-    return res.redirect('/movement-types?success=Movement type status updated.');
+    await dbRun('UPDATE movement_types SET is_active = ? WHERE id = ?', [nextState, target.id]);
+    return redirectWithMessage(res, movementTypesPath, 'success', 'Movement type status updated.');
   } catch (error) {
     console.error('Toggle movement type error:', error.message);
-    return res.redirect('/movement-types?error=Unable to update movement type status.');
+    return redirectWithMessage(res, movementTypesPath, 'error', 'Unable to update movement type status.');
+  }
+});
+
+// Each item is one source → destination pair; the same source or destination may appear on
+// several items, but a pair may appear only once per movement type.
+async function saveMovementTypeItem(req, res, itemId) {
+  const detailPath = `${movementTypesPath}/${Number(req.params.id)}`;
+  if (denyUnlessMovementTypeManager(req, res, detailPath)) return;
+
+  try {
+    const movementType = await dbGet('SELECT id FROM movement_types WHERE id = ?', [Number(req.params.id)]);
+    if (!movementType) {
+      return redirectWithMessage(res, movementTypesPath, 'error', 'Movement type not found.');
+    }
+
+    const item = readMovementTypeItem(req.body);
+    if (!item.sourceResourceTypeId || !item.destinationResourceTypeId) {
+      return redirectWithMessage(res, detailPath, 'error', 'Source and destination space types are required.');
+    }
+    if (!Number.isInteger(item.priority) || item.priority <= 0) {
+      return redirectWithMessage(res, detailPath, 'error', 'Priority must be a positive whole number.');
+    }
+
+    const sourceResourceType = await dbGet('SELECT id FROM resource_types WHERE id = ?', [item.sourceResourceTypeId]);
+    const destinationResourceType = await dbGet('SELECT id FROM resource_types WHERE id = ?', [item.destinationResourceTypeId]);
+    if (!sourceResourceType || !destinationResourceType) {
+      return redirectWithMessage(res, detailPath, 'error', 'Selected source or destination space type was not found.');
+    }
+
+    const clash = await dbGet(
+      `SELECT id FROM movement_type_items
+       WHERE movement_type_id = ? AND source_resource_type_id = ? AND destination_resource_type_id = ? AND id != ?`,
+      [movementType.id, item.sourceResourceTypeId, item.destinationResourceTypeId, itemId || 0]
+    );
+    if (clash) {
+      return redirectWithMessage(res, detailPath, 'error', 'This source and destination combination already exists on the movement type.');
+    }
+
+    if (itemId) {
+      const result = await dbRun(
+        `UPDATE movement_type_items
+         SET source_resource_type_id = ?, destination_resource_type_id = ?, priority = ?
+         WHERE id = ? AND movement_type_id = ?`,
+        [item.sourceResourceTypeId, item.destinationResourceTypeId, item.priority, itemId, movementType.id]
+      );
+      if (!result.changes) {
+        return redirectWithMessage(res, detailPath, 'error', 'Item not found.');
+      }
+      return redirectWithMessage(res, detailPath, 'success', 'Item updated.');
+    }
+
+    await dbRun(
+      `INSERT INTO movement_type_items (movement_type_id, source_resource_type_id, destination_resource_type_id, priority)
+       VALUES (?, ?, ?, ?)`,
+      [movementType.id, item.sourceResourceTypeId, item.destinationResourceTypeId, item.priority]
+    );
+    return redirectWithMessage(res, detailPath, 'success', 'Item added.');
+  } catch (error) {
+    console.error('Save movement type item error:', error.message);
+    return redirectWithMessage(res, detailPath, 'error', 'Unable to save item.');
+  }
+}
+
+app.post(`${movementTypesPath}/:id/items`, ensureAuthenticated, (req, res) => saveMovementTypeItem(req, res, null));
+app.post(`${movementTypesPath}/:id/items/:itemId`, ensureAuthenticated, (req, res) => saveMovementTypeItem(req, res, Number(req.params.itemId)));
+
+app.post(`${movementTypesPath}/:id/items/:itemId/delete`, ensureAuthenticated, async (req, res) => {
+  const detailPath = `${movementTypesPath}/${Number(req.params.id)}`;
+  if (denyUnlessMovementTypeManager(req, res, detailPath)) return;
+
+  try {
+    const result = await dbRun(
+      'DELETE FROM movement_type_items WHERE id = ? AND movement_type_id = ?',
+      [Number(req.params.itemId), Number(req.params.id)]
+    );
+    if (!result.changes) {
+      return redirectWithMessage(res, detailPath, 'error', 'Item not found.');
+    }
+    return redirectWithMessage(res, detailPath, 'success', 'Item deleted.');
+  } catch (error) {
+    console.error('Delete movement type item error:', error.message);
+    return redirectWithMessage(res, detailPath, 'error', 'Unable to delete item.');
+  }
+});
+
+// Screen design: assigns catalog fields (selection or input) to a movement type with a
+// sequence and a required flag. Only one order-linked selection field (Goods Receipt or Goods
+// Issue) is allowed, and it decides the movement type's order type.
+// Renumbers one area (selection or input) of a movement type's screen design 1, 2, 3, ….
+// With placedId, that field goes to the given sequence and every field at or after it moves
+// down one place; without it the existing order is kept (e.g. closing the gap after a removal).
+async function resequenceScreenFields(movementTypeId, area, placedId = null, sequence = null) {
+  const rows = await dbAll(
+    `SELECT m.id FROM movement_type_screen_fields m
+     JOIN screen_fields f ON f.id = m.screen_field_id
+     WHERE m.movement_type_id = ? AND f.area = ?
+     ORDER BY m.sequence ASC, m.id ASC`,
+    [movementTypeId, area]
+  );
+  const ids = rows.map((row) => row.id).filter((id) => id !== placedId);
+  if (placedId) {
+    ids.splice(Math.min(Math.max(sequence - 1, 0), ids.length), 0, placedId);
+  }
+  for (const [index, id] of ids.entries()) {
+    await dbRun('UPDATE movement_type_screen_fields SET sequence = ? WHERE id = ?', [index + 1, id]);
+  }
+}
+
+async function saveMovementScreenField(req, res, assignmentId) {
+  const detailPath = `${movementTypesPath}/${Number(req.params.id)}`;
+  if (denyUnlessMovementTypeManager(req, res, detailPath)) return;
+
+  try {
+    const movementType = await dbGet('SELECT id FROM movement_types WHERE id = ?', [Number(req.params.id)]);
+    if (!movementType) {
+      return redirectWithMessage(res, movementTypesPath, 'error', 'Movement type not found.');
+    }
+
+    const sequence = Number(req.body.sequence);
+    const isRequired = String(req.body.is_required || '') === '1' ? 1 : 0;
+    if (!Number.isInteger(sequence) || sequence <= 0) {
+      return redirectWithMessage(res, detailPath, 'error', 'Sequence must be a positive whole number.');
+    }
+
+    if (assignmentId) {
+      const result = await dbRun(
+        `UPDATE movement_type_screen_fields
+         SET sequence = ?,
+             is_required = CASE WHEN (SELECT order_type FROM screen_fields f WHERE f.id = screen_field_id) != '' THEN 1 ELSE ? END
+         WHERE id = ? AND movement_type_id = ?`,
+        [sequence, isRequired, assignmentId, movementType.id]
+      );
+      if (!result.changes) {
+        return redirectWithMessage(res, detailPath, 'error', 'Screen field not found.');
+      }
+      const { area } = await dbGet(
+        'SELECT f.area FROM movement_type_screen_fields m JOIN screen_fields f ON f.id = m.screen_field_id WHERE m.id = ?',
+        [assignmentId]
+      );
+      await resequenceScreenFields(movementType.id, area, assignmentId, sequence);
+      await syncMovementOrderType(movementType.id);
+      return redirectWithMessage(res, detailPath, 'success', 'Screen field updated.');
+    }
+
+    const field = await dbGet('SELECT * FROM screen_fields WHERE id = ? AND is_active = 1', [Number(req.body.screen_field_id)]);
+    if (!field) {
+      return redirectWithMessage(res, detailPath, 'error', 'Select a field to add.');
+    }
+
+    const assigned = await dbGet(
+      'SELECT id FROM movement_type_screen_fields WHERE movement_type_id = ? AND screen_field_id = ?',
+      [movementType.id, field.id]
+    );
+    if (assigned) {
+      return redirectWithMessage(res, detailPath, 'error', `${field.label} is already on the screen design.`);
+    }
+
+    if (field.area === 'selection' && field.order_type) {
+      const otherOrderField = await dbGet(
+        `SELECT f.label FROM movement_type_screen_fields m
+         JOIN screen_fields f ON f.id = m.screen_field_id
+         WHERE m.movement_type_id = ? AND f.area = 'selection' AND f.order_type != ''`,
+        [movementType.id]
+      );
+      if (otherOrderField) {
+        return redirectWithMessage(res, detailPath, 'error', `Only one order selection field is allowed; remove ${otherOrderField.label} first.`);
+      }
+    }
+
+    // The order selection field is always required: the movement cannot work without the order.
+    const added = await dbRun(
+      'INSERT INTO movement_type_screen_fields (movement_type_id, screen_field_id, sequence, is_required) VALUES (?, ?, ?, ?)',
+      [movementType.id, field.id, sequence, field.order_type ? 1 : isRequired]
+    );
+    await resequenceScreenFields(movementType.id, field.area, added.id, sequence);
+    await syncMovementOrderType(movementType.id);
+    return redirectWithMessage(res, detailPath, 'success', `${field.label} added to the ${field.area} fields.`);
+  } catch (error) {
+    console.error('Save movement screen field error:', error.message);
+    return redirectWithMessage(res, detailPath, 'error', 'Unable to save screen field.');
+  }
+}
+
+app.post(`${movementTypesPath}/:id/screen-fields`, ensureAuthenticated, (req, res) => saveMovementScreenField(req, res, null));
+app.post(`${movementTypesPath}/:id/screen-fields/:fieldId`, ensureAuthenticated, (req, res) => saveMovementScreenField(req, res, Number(req.params.fieldId)));
+
+app.post(`${movementTypesPath}/:id/screen-fields/:fieldId/delete`, ensureAuthenticated, async (req, res) => {
+  const detailPath = `${movementTypesPath}/${Number(req.params.id)}`;
+  if (denyUnlessMovementTypeManager(req, res, detailPath)) return;
+
+  try {
+    const removed = await dbGet(
+      'SELECT f.area FROM movement_type_screen_fields m JOIN screen_fields f ON f.id = m.screen_field_id WHERE m.id = ? AND m.movement_type_id = ?',
+      [Number(req.params.fieldId), Number(req.params.id)]
+    );
+    const result = await dbRun(
+      'DELETE FROM movement_type_screen_fields WHERE id = ? AND movement_type_id = ?',
+      [Number(req.params.fieldId), Number(req.params.id)]
+    );
+    if (!result.changes) {
+      return redirectWithMessage(res, detailPath, 'error', 'Screen field not found.');
+    }
+    // Close the gap the removed field left.
+    if (removed) await resequenceScreenFields(Number(req.params.id), removed.area);
+    await syncMovementOrderType(Number(req.params.id));
+    return redirectWithMessage(res, detailPath, 'success', 'Screen field removed.');
+  } catch (error) {
+    console.error('Delete movement screen field error:', error.message);
+    return redirectWithMessage(res, detailPath, 'error', 'Unable to remove screen field.');
+  }
+});
+
+// Functions: catalog functions (e.g. Create Batch) assigned to a movement type with a
+// sequence; they run in that order after each posting.
+async function saveMovementTypeFunction(req, res, assignmentId) {
+  const detailPath = `${movementTypesPath}/${Number(req.params.id)}`;
+  if (denyUnlessMovementTypeManager(req, res, detailPath)) return;
+
+  try {
+    const movementType = await dbGet('SELECT id FROM movement_types WHERE id = ?', [Number(req.params.id)]);
+    if (!movementType) {
+      return redirectWithMessage(res, movementTypesPath, 'error', 'Movement type not found.');
+    }
+
+    const sequence = Number(req.body.sequence);
+    if (!Number.isInteger(sequence) || sequence <= 0) {
+      return redirectWithMessage(res, detailPath, 'error', 'Sequence must be a positive whole number.');
+    }
+
+    if (assignmentId) {
+      const result = await dbRun(
+        'UPDATE movement_type_functions SET sequence = ? WHERE id = ? AND movement_type_id = ?',
+        [sequence, assignmentId, movementType.id]
+      );
+      if (!result.changes) {
+        return redirectWithMessage(res, detailPath, 'error', 'Function not found.');
+      }
+      return redirectWithMessage(res, detailPath, 'success', 'Function updated.');
+    }
+
+    const movementFunction = await dbGet('SELECT * FROM movement_functions WHERE id = ? AND is_active = 1', [Number(req.body.function_id)]);
+    if (!movementFunction) {
+      return redirectWithMessage(res, detailPath, 'error', 'Select a function to add.');
+    }
+    const assigned = await dbGet(
+      'SELECT id FROM movement_type_functions WHERE movement_type_id = ? AND function_id = ?',
+      [movementType.id, movementFunction.id]
+    );
+    if (assigned) {
+      return redirectWithMessage(res, detailPath, 'error', `${movementFunction.label} is already a function of this movement type.`);
+    }
+
+    await dbRun(
+      'INSERT INTO movement_type_functions (movement_type_id, function_id, sequence) VALUES (?, ?, ?)',
+      [movementType.id, movementFunction.id, sequence]
+    );
+    return redirectWithMessage(res, detailPath, 'success', `${movementFunction.label} added to the functions.`);
+  } catch (error) {
+    console.error('Save movement type function error:', error.message);
+    return redirectWithMessage(res, detailPath, 'error', 'Unable to save function.');
+  }
+}
+
+app.post(`${movementTypesPath}/:id/functions`, ensureAuthenticated, (req, res) => saveMovementTypeFunction(req, res, null));
+app.post(`${movementTypesPath}/:id/functions/:functionId`, ensureAuthenticated, (req, res) => saveMovementTypeFunction(req, res, Number(req.params.functionId)));
+
+app.post(`${movementTypesPath}/:id/functions/:functionId/delete`, ensureAuthenticated, async (req, res) => {
+  const detailPath = `${movementTypesPath}/${Number(req.params.id)}`;
+  if (denyUnlessMovementTypeManager(req, res, detailPath)) return;
+
+  try {
+    const result = await dbRun(
+      'DELETE FROM movement_type_functions WHERE id = ? AND movement_type_id = ?',
+      [Number(req.params.functionId), Number(req.params.id)]
+    );
+    if (!result.changes) {
+      return redirectWithMessage(res, detailPath, 'error', 'Function not found.');
+    }
+    return redirectWithMessage(res, detailPath, 'success', 'Function removed.');
+  } catch (error) {
+    console.error('Delete movement type function error:', error.message);
+    return redirectWithMessage(res, detailPath, 'error', 'Unable to remove function.');
   }
 });
 
 app.post('/resource-types', ensureAuthenticated, async (req, res) => {
   if (!userMayManageUsers(req.session.user.roles)) {
-    return res.status(403).redirect('/resource-types?error=You do not have permission to manage resource types.');
+    return res.status(403).redirect('/resource-types?error=You do not have permission to manage space types.');
   }
 
   const code = String(req.body.code || '').trim().toUpperCase();
@@ -1746,7 +3196,7 @@ app.post('/resource-types', ensureAuthenticated, async (req, res) => {
   const resourceCategoryId = Number(req.body.resource_category_id);
 
   if (!code || !name || Number.isNaN(pricingPriority) || !warehouseId || !resourceCategoryId) {
-    return res.redirect('/resource-types?error=Resource type code, warehouse, resource category, name, and pricing priority are required.');
+    return res.redirect('/resource-types?error=Space type code, warehouse, space category, name, and pricing priority are required.');
   }
 
   try {
@@ -1757,16 +3207,16 @@ app.post('/resource-types', ensureAuthenticated, async (req, res) => {
 
     const resourceCategory = await dbGet('SELECT * FROM resource_categories WHERE id = ?', [resourceCategoryId]);
     if (!resourceCategory) {
-      return res.redirect('/resource-types?error=Selected resource category was not found.');
+      return res.redirect('/resource-types?error=Selected space category was not found.');
     }
 
     if (resourceCategory.warehouse_id !== warehouseId) {
-      return res.redirect('/resource-types?error=Selected resource category does not belong to the selected warehouse.');
+      return res.redirect('/resource-types?error=Selected space category does not belong to the selected warehouse.');
     }
 
     const existing = await dbGet('SELECT id FROM resource_types WHERE resource_category_id = ? AND code = ?', [resourceCategoryId, code]);
     if (existing) {
-      return res.redirect('/resource-types?error=That resource type code already exists for the selected category.');
+      return res.redirect('/resource-types?error=That space type code already exists for the selected category.');
     }
 
     await dbRun(
@@ -1774,10 +3224,10 @@ app.post('/resource-types', ensureAuthenticated, async (req, res) => {
       [warehouseId, resourceCategoryId, code, name, description, pricingPriority, 1]
     );
 
-    return res.redirect('/resource-types?success=Resource type created successfully.');
+    return res.redirect('/resource-types?success=Space type created successfully.');
   } catch (error) {
-    console.error('Create resource type error:', error.message);
-    return res.redirect('/resource-types?error=Unable to create resource type.');
+    console.error('Create space type error:', error.message);
+    return res.redirect('/resource-types?error=Unable to create space type.');
   }
 });
 
@@ -1794,7 +3244,7 @@ app.post('/resources', ensureAuthenticated, async (req, res) => {
   const resourceTypeId = Number(req.body.resource_type_id);
 
   if (!code || !name || !warehouseId || !resourceCategoryId || !resourceTypeId) {
-    return res.redirect('/resources?error=Resource code, warehouse, resource category, and resource type are required.');
+    return res.redirect('/resources?error=Space code, warehouse, space category, and space type are required.');
   }
 
   try {
@@ -1805,20 +3255,20 @@ app.post('/resources', ensureAuthenticated, async (req, res) => {
 
     const resourceCategory = await dbGet('SELECT * FROM resource_categories WHERE id = ?', [resourceCategoryId]);
     if (!resourceCategory) {
-      return res.redirect('/resources?error=Selected resource category was not found.');
+      return res.redirect('/resources?error=Selected space category was not found.');
     }
 
     if (resourceCategory.warehouse_id !== warehouseId) {
-      return res.redirect('/resources?error=Selected resource category does not belong to the selected warehouse.');
+      return res.redirect('/resources?error=Selected space category does not belong to the selected warehouse.');
     }
 
     const resourceType = await dbGet('SELECT * FROM resource_types WHERE id = ?', [resourceTypeId]);
     if (!resourceType) {
-      return res.redirect('/resources?error=Selected resource type was not found.');
+      return res.redirect('/resources?error=Selected space type was not found.');
     }
 
     if (resourceType.warehouse_id !== warehouseId || resourceType.resource_category_id !== resourceCategoryId) {
-      return res.redirect('/resources?error=Selected resource type does not belong to the selected warehouse and category.');
+      return res.redirect('/resources?error=Selected space type does not belong to the selected warehouse and category.');
     }
 
     const existing = await dbGet(
@@ -1826,7 +3276,7 @@ app.post('/resources', ensureAuthenticated, async (req, res) => {
       [warehouseId, resourceCategoryId, resourceTypeId, code]
     );
     if (existing) {
-      return res.redirect('/resources?error=That resource code already exists for the selected warehouse, category, and type.');
+      return res.redirect('/resources?error=That space code already exists for the selected warehouse, category, and type.');
     }
 
     await dbRun(
@@ -1834,9 +3284,9 @@ app.post('/resources', ensureAuthenticated, async (req, res) => {
       [warehouseId, resourceCategoryId, resourceTypeId, code, name, description, 1]
     );
 
-    return res.redirect('/resources?success=Resource created successfully.');
+    return res.redirect('/resources?success=Space created successfully.');
   } catch (error) {
-    console.error('Create resource error:', error.message);
+    console.error('Create space error:', error.message);
     return res.redirect('/resources?error=Unable to create resource.');
   }
 });
@@ -1851,12 +3301,12 @@ app.post('/resources/:id', ensureAuthenticated, async (req, res) => {
     const target = await dbGet('SELECT * FROM resources WHERE id = ?', [targetId]);
 
     if (!target) {
-      return res.redirect('/resources?error=Resource not found.');
+      return res.redirect('/resources?error=Space not found.');
     }
 
     const submittedCode = String(req.body.code || '').trim().toUpperCase();
     if (submittedCode && submittedCode !== target.code) {
-      return res.redirect('/resources?error=Resource code is a key field and cannot be changed.');
+      return res.redirect('/resources?error=Space code is a key field and cannot be changed.');
     }
 
     const code = target.code;
@@ -1867,7 +3317,7 @@ app.post('/resources/:id', ensureAuthenticated, async (req, res) => {
     const resourceTypeId = Number(req.body.resource_type_id);
 
     if (!code || !name || !warehouseId || !resourceCategoryId || !resourceTypeId) {
-      return res.redirect('/resources?error=Resource code, warehouse, resource category, and resource type are required.');
+      return res.redirect('/resources?error=Space code, warehouse, space category, and space type are required.');
     }
 
     const warehouse = await dbGet('SELECT * FROM warehouses WHERE id = ?', [warehouseId]);
@@ -1877,20 +3327,20 @@ app.post('/resources/:id', ensureAuthenticated, async (req, res) => {
 
     const resourceCategory = await dbGet('SELECT * FROM resource_categories WHERE id = ?', [resourceCategoryId]);
     if (!resourceCategory) {
-      return res.redirect('/resources?error=Selected resource category was not found.');
+      return res.redirect('/resources?error=Selected space category was not found.');
     }
 
     if (resourceCategory.warehouse_id !== warehouseId) {
-      return res.redirect('/resources?error=Selected resource category does not belong to the selected warehouse.');
+      return res.redirect('/resources?error=Selected space category does not belong to the selected warehouse.');
     }
 
     const resourceType = await dbGet('SELECT * FROM resource_types WHERE id = ?', [resourceTypeId]);
     if (!resourceType) {
-      return res.redirect('/resources?error=Selected resource type was not found.');
+      return res.redirect('/resources?error=Selected space type was not found.');
     }
 
     if (resourceType.warehouse_id !== warehouseId || resourceType.resource_category_id !== resourceCategoryId) {
-      return res.redirect('/resources?error=Selected resource type does not belong to the selected warehouse and category.');
+      return res.redirect('/resources?error=Selected space type does not belong to the selected warehouse and category.');
     }
 
     await dbRun(
@@ -1898,9 +3348,9 @@ app.post('/resources/:id', ensureAuthenticated, async (req, res) => {
       [warehouseId, resourceCategoryId, resourceTypeId, name, description, targetId]
     );
 
-    return res.redirect('/resources?success=Resource updated successfully.');
+    return res.redirect('/resources?success=Space updated successfully.');
   } catch (error) {
-    console.error('Update resource error:', error.message);
+    console.error('Update space error:', error.message);
     return res.redirect('/resources?error=Unable to update resource.');
   }
 });
@@ -1915,21 +3365,35 @@ app.post('/resources/:id/delete', ensureAuthenticated, async (req, res) => {
     const target = await dbGet('SELECT * FROM resources WHERE id = ?', [targetId]);
 
     if (!target) {
-      return res.redirect('/resources?error=Resource not found.');
+      return res.redirect('/resources?error=Space not found.');
     }
 
-    const holdsStock = await dbGet(
-      'SELECT 1 FROM inventory WHERE resource_id = ? UNION ALL SELECT 1 FROM cycle_counts WHERE resource_id = ? LIMIT 1',
+    const usage = await dbGet(
+      `SELECT (SELECT COUNT(*) FROM inventory WHERE resource_id = ? AND quantity != 0) AS stock_lines,
+              (SELECT COUNT(*) FROM cycle_counts WHERE resource_id = ?) AS counts`,
       [targetId, targetId]
     );
-    if (holdsStock) {
-      return res.redirect('/resources?error=This resource holds stock or has cycle counts. Deactivate it instead.');
+    if (usage.stock_lines) {
+      return res.redirect('/resources?error=' + encodeURIComponent(`${target.code} holds stock. Move or count it out, or deactivate the space instead.`));
     }
 
-    await dbRun('DELETE FROM resources WHERE id = ?', [targetId]);
-    return res.redirect('/resources?success=Resource deleted successfully.');
+    // The space's cycle counts go with it, as do zero-quantity stock rows left over from counts.
+    await dbRun('BEGIN');
+    try {
+      await dbRun('DELETE FROM cycle_count_items WHERE cycle_count_id IN (SELECT id FROM cycle_counts WHERE resource_id = ?)', [targetId]);
+      await dbRun('DELETE FROM cycle_counts WHERE resource_id = ?', [targetId]);
+      await dbRun('DELETE FROM inventory WHERE resource_id = ?', [targetId]);
+      await dbRun('DELETE FROM resources WHERE id = ?', [targetId]);
+      await dbRun('COMMIT');
+    } catch (error) {
+      await dbRun('ROLLBACK').catch(() => {});
+      throw error;
+    }
+
+    const removedCounts = usage.counts ? ` along with ${usage.counts} cycle count${usage.counts === 1 ? '' : 's'}` : '';
+    return res.redirect('/resources?success=' + encodeURIComponent(`Space ${target.code} deleted${removedCounts}.`));
   } catch (error) {
-    console.error('Delete resource error:', error.message);
+    console.error('Delete space error:', error.message);
     return res.redirect('/resources?error=Unable to delete resource.');
   }
 });
@@ -1944,21 +3408,21 @@ app.post('/resources/:id/toggle', ensureAuthenticated, async (req, res) => {
     const target = await dbGet('SELECT * FROM resources WHERE id = ?', [targetId]);
 
     if (!target) {
-      return res.redirect('/resources?error=Resource not found.');
+      return res.redirect('/resources?error=Space not found.');
     }
 
     const nextState = target.is_active ? 0 : 1;
     await dbRun('UPDATE resources SET is_active = ? WHERE id = ?', [nextState, targetId]);
-    return res.redirect('/resources?success=Resource status updated.');
+    return res.redirect('/resources?success=Space status updated.');
   } catch (error) {
-    console.error('Toggle resource status error:', error.message);
-    return res.redirect('/resources?error=Unable to update resource status.');
+    console.error('Toggle space status error:', error.message);
+    return res.redirect('/resources?error=Unable to update space status.');
   }
 });
 
 app.post('/resource-types/:id', ensureAuthenticated, async (req, res) => {
   if (!userMayManageUsers(req.session.user.roles)) {
-    return res.status(403).redirect('/resource-types?error=You do not have permission to manage resource types.');
+    return res.status(403).redirect('/resource-types?error=You do not have permission to manage space types.');
   }
 
   try {
@@ -1966,12 +3430,12 @@ app.post('/resource-types/:id', ensureAuthenticated, async (req, res) => {
     const target = await dbGet('SELECT * FROM resource_types WHERE id = ?', [targetId]);
 
     if (!target) {
-      return res.redirect('/resource-types?error=Resource type not found.');
+      return res.redirect('/resource-types?error=Space type not found.');
     }
 
     const submittedCode = String(req.body.code || '').trim().toUpperCase();
     if (submittedCode && submittedCode !== target.code) {
-      return res.redirect('/resource-types?error=Resource type code is a key field and cannot be changed.');
+      return res.redirect('/resource-types?error=Space type code is a key field and cannot be changed.');
     }
 
     const code = target.code;
@@ -1982,7 +3446,7 @@ app.post('/resource-types/:id', ensureAuthenticated, async (req, res) => {
     const resourceCategoryId = Number(req.body.resource_category_id);
 
     if (!code || !name || Number.isNaN(pricingPriority) || !warehouseId || !resourceCategoryId) {
-      return res.redirect('/resource-types?error=Resource type code, warehouse, resource category, name, and pricing priority are required.');
+      return res.redirect('/resource-types?error=Space type code, warehouse, space category, name, and pricing priority are required.');
     }
 
     const warehouse = await dbGet('SELECT * FROM warehouses WHERE id = ?', [warehouseId]);
@@ -1992,11 +3456,11 @@ app.post('/resource-types/:id', ensureAuthenticated, async (req, res) => {
 
     const resourceCategory = await dbGet('SELECT * FROM resource_categories WHERE id = ?', [resourceCategoryId]);
     if (!resourceCategory) {
-      return res.redirect('/resource-types?error=Selected resource category was not found.');
+      return res.redirect('/resource-types?error=Selected space category was not found.');
     }
 
     if (resourceCategory.warehouse_id !== warehouseId) {
-      return res.redirect('/resource-types?error=Selected resource category does not belong to the selected warehouse.');
+      return res.redirect('/resource-types?error=Selected space category does not belong to the selected warehouse.');
     }
 
     await dbRun(
@@ -2004,16 +3468,16 @@ app.post('/resource-types/:id', ensureAuthenticated, async (req, res) => {
       [warehouseId, resourceCategoryId, name, description, pricingPriority, targetId]
     );
 
-    return res.redirect('/resource-types?success=Resource type updated successfully.');
+    return res.redirect('/resource-types?success=Space type updated successfully.');
   } catch (error) {
-    console.error('Update resource type error:', error.message);
-    return res.redirect('/resource-types?error=Unable to update resource type.');
+    console.error('Update space type error:', error.message);
+    return res.redirect('/resource-types?error=Unable to update space type.');
   }
 });
 
 app.post('/resource-types/:id/delete', ensureAuthenticated, async (req, res) => {
   if (!userMayManageUsers(req.session.user.roles)) {
-    return res.status(403).redirect('/resource-types?error=You do not have permission to manage resource types.');
+    return res.status(403).redirect('/resource-types?error=You do not have permission to manage space types.');
   }
 
   try {
@@ -2021,20 +3485,20 @@ app.post('/resource-types/:id/delete', ensureAuthenticated, async (req, res) => 
     const target = await dbGet('SELECT * FROM resource_types WHERE id = ?', [targetId]);
 
     if (!target) {
-      return res.redirect('/resource-types?error=Resource type not found.');
+      return res.redirect('/resource-types?error=Space type not found.');
     }
 
     await dbRun('DELETE FROM resource_types WHERE id = ?', [targetId]);
-    return res.redirect('/resource-types?success=Resource type deleted successfully.');
+    return res.redirect('/resource-types?success=Space type deleted successfully.');
   } catch (error) {
-    console.error('Delete resource type error:', error.message);
-    return res.redirect('/resource-types?error=Unable to delete resource type.');
+    console.error('Delete space type error:', error.message);
+    return res.redirect('/resource-types?error=Unable to delete space type.');
   }
 });
 
 app.post('/resource-types/:id/toggle', ensureAuthenticated, async (req, res) => {
   if (!userMayManageUsers(req.session.user.roles)) {
-    return res.status(403).redirect('/resource-types?error=You do not have permission to manage resource types.');
+    return res.status(403).redirect('/resource-types?error=You do not have permission to manage space types.');
   }
 
   try {
@@ -2042,16 +3506,16 @@ app.post('/resource-types/:id/toggle', ensureAuthenticated, async (req, res) => 
     const target = await dbGet('SELECT * FROM resource_types WHERE id = ?', [targetId]);
 
     if (!target) {
-      return res.redirect('/resource-types?error=Resource type not found.');
+      return res.redirect('/resource-types?error=Space type not found.');
     }
 
     const nextState = target.is_active ? 0 : 1;
     await dbRun('UPDATE resource_types SET is_active = ? WHERE id = ?', [nextState, targetId]);
 
-    return res.redirect('/resource-types?success=Resource type status updated.');
+    return res.redirect('/resource-types?success=Space type status updated.');
   } catch (error) {
-    console.error('Toggle resource type status error:', error.message);
-    return res.redirect('/resource-types?error=Unable to update resource type status.');
+    console.error('Toggle space type status error:', error.message);
+    return res.redirect('/resource-types?error=Unable to update space type status.');
   }
 });
 
@@ -2219,7 +3683,7 @@ app.get('/resource-categories', ensureAuthenticated, async (req, res) => {
     }));
 
     res.render('resource_categories', {
-      pageTitle: 'Resource Categories',
+      pageTitle: 'Space Categories',
       user: req.session.user,
       warehouses,
       resourceCategories: normalizedCategories,
@@ -2228,8 +3692,8 @@ app.get('/resource-categories', ensureAuthenticated, async (req, res) => {
       errorMessage: req.query.error || ''
     });
   } catch (error) {
-    console.error('Load resource categories error:', error.message);
-    res.status(500).send('Unable to load resource categories.');
+    console.error('Load space categories error:', error.message);
+    res.status(500).send('Unable to load space categories.');
   }
 });
 
@@ -2247,7 +3711,7 @@ app.post('/resource-categories', ensureAuthenticated, async (req, res) => {
   const isActive = req.body.is_active === undefined ? 1 : Number(req.body.is_active);
 
   if (!code || !name || !allowedActions || !warehouseId || !resourceTypeId) {
-    return res.redirect('/resource-categories?error=Category code, warehouse, resource type, and at least one action are required.');
+    return res.redirect('/resource-categories?error=Category code, warehouse, space type, and at least one action are required.');
   }
 
   try {
@@ -2258,11 +3722,11 @@ app.post('/resource-categories', ensureAuthenticated, async (req, res) => {
 
     const resourceType = await dbGet('SELECT * FROM resource_types WHERE id = ?', [resourceTypeId]);
     if (!resourceType) {
-      return res.redirect('/resource-categories?error=Selected resource type was not found.');
+      return res.redirect('/resource-categories?error=Selected space type was not found.');
     }
 
     if (resourceType.warehouse_id !== warehouseId) {
-      return res.redirect('/resource-categories?error=Selected resource type does not belong to the selected warehouse.');
+      return res.redirect('/resource-categories?error=Selected space type does not belong to the selected warehouse.');
     }
 
     const existing = await dbGet('SELECT id FROM resource_categories WHERE code = ?', [code]);
@@ -2275,10 +3739,10 @@ app.post('/resource-categories', ensureAuthenticated, async (req, res) => {
       [code, name, description, allowedActions, warehouseId, resourceTypeId, isActive]
     );
 
-    return res.redirect('/resource-categories?success=Resource category created successfully.');
+    return res.redirect('/resource-categories?success=Space category created successfully.');
   } catch (error) {
-    console.error('Create resource category error:', error.message);
-    return res.redirect('/resource-categories?error=Unable to create resource category.');
+    console.error('Create space category error:', error.message);
+    return res.redirect('/resource-categories?error=Unable to create space category.');
   }
 });
 
@@ -2292,12 +3756,12 @@ app.post('/resource-categories/:id', ensureAuthenticated, async (req, res) => {
     const target = await dbGet('SELECT * FROM resource_categories WHERE id = ?', [targetId]);
 
     if (!target) {
-      return res.redirect('/resource-categories?error=Resource category not found.');
+      return res.redirect('/resource-categories?error=Space category not found.');
     }
 
     const submittedCode = String(req.body.code || '').trim().toUpperCase();
     if (submittedCode && submittedCode !== target.code) {
-      return res.redirect('/resource-categories?error=Resource code is a key field and cannot be changed.');
+      return res.redirect('/resource-categories?error=Space code is a key field and cannot be changed.');
     }
 
     const code = target.code;
@@ -2308,7 +3772,7 @@ app.post('/resource-categories/:id', ensureAuthenticated, async (req, res) => {
     const resourceTypeId = Number(req.body.resource_type_id);
 
     if (!code || !name || !allowedActions || !warehouseId || !resourceTypeId) {
-      return res.redirect('/resource-categories?error=Category code, warehouse, resource type, and at least one action are required.');
+      return res.redirect('/resource-categories?error=Category code, warehouse, space type, and at least one action are required.');
     }
 
     const warehouse = await dbGet('SELECT * FROM warehouses WHERE id = ?', [warehouseId]);
@@ -2318,11 +3782,11 @@ app.post('/resource-categories/:id', ensureAuthenticated, async (req, res) => {
 
     const resourceType = await dbGet('SELECT * FROM resource_types WHERE id = ?', [resourceTypeId]);
     if (!resourceType) {
-      return res.redirect('/resource-categories?error=Selected resource type was not found.');
+      return res.redirect('/resource-categories?error=Selected space type was not found.');
     }
 
     if (resourceType.warehouse_id !== warehouseId) {
-      return res.redirect('/resource-categories?error=Selected resource type does not belong to the selected warehouse.');
+      return res.redirect('/resource-categories?error=Selected space type does not belong to the selected warehouse.');
     }
 
     await dbRun(
@@ -2330,10 +3794,10 @@ app.post('/resource-categories/:id', ensureAuthenticated, async (req, res) => {
       [name, description, allowedActions, warehouseId, resourceTypeId, targetId]
     );
 
-    return res.redirect('/resource-categories?success=Resource category updated successfully.');
+    return res.redirect('/resource-categories?success=Space category updated successfully.');
   } catch (error) {
-    console.error('Update resource category error:', error.message);
-    return res.redirect('/resource-categories?error=Unable to update resource category.');
+    console.error('Update space category error:', error.message);
+    return res.redirect('/resource-categories?error=Unable to update space category.');
   }
 });
 
@@ -2347,14 +3811,14 @@ app.post('/resource-categories/:id/delete', ensureAuthenticated, async (req, res
     const target = await dbGet('SELECT * FROM resource_categories WHERE id = ?', [targetId]);
 
     if (!target) {
-      return res.redirect('/resource-categories?error=Resource category not found.');
+      return res.redirect('/resource-categories?error=Space category not found.');
     }
 
     await dbRun('DELETE FROM resource_categories WHERE id = ?', [targetId]);
-    return res.redirect('/resource-categories?success=Resource category deleted successfully.');
+    return res.redirect('/resource-categories?success=Space category deleted successfully.');
   } catch (error) {
-    console.error('Delete resource category error:', error.message);
-    return res.redirect('/resource-categories?error=Unable to delete resource category.');
+    console.error('Delete space category error:', error.message);
+    return res.redirect('/resource-categories?error=Unable to delete space category.');
   }
 });
 
@@ -2368,16 +3832,16 @@ app.post('/resource-categories/:id/toggle', ensureAuthenticated, async (req, res
     const target = await dbGet('SELECT * FROM resource_categories WHERE id = ?', [targetId]);
 
     if (!target) {
-      return res.redirect('/resource-categories?error=Resource category not found.');
+      return res.redirect('/resource-categories?error=Space category not found.');
     }
 
     const nextState = target.is_active ? 0 : 1;
     await dbRun('UPDATE resource_categories SET is_active = ? WHERE id = ?', [nextState, targetId]);
 
-    return res.redirect('/resource-categories?success=Resource category status updated.');
+    return res.redirect('/resource-categories?success=Space category status updated.');
   } catch (error) {
-    console.error('Toggle resource category error:', error.message);
-    return res.redirect('/resource-categories?error=Unable to toggle resource category.');
+    console.error('Toggle space category error:', error.message);
+    return res.redirect('/resource-categories?error=Unable to toggle space category.');
   }
 });
 
@@ -2490,14 +3954,20 @@ app.post('/products/:id/delete', ensureAuthenticated, async (req, res) => {
       return res.redirect('/products?error=This product is used on order items. Deactivate it instead.');
     }
 
-    const usedByStock = await dbGet(
-      'SELECT 1 FROM inventory WHERE product_id = ? UNION ALL SELECT 1 FROM cycle_count_items WHERE product_id = ? LIMIT 1',
+    const usage = await dbGet(
+      `SELECT (SELECT COUNT(*) FROM inventory WHERE product_id = ? AND quantity != 0) AS stock_lines,
+              (SELECT COUNT(*) FROM cycle_count_items WHERE product_id = ?) AS counts`,
       [targetId, targetId]
     );
-    if (usedByStock) {
-      return res.redirect('/products?error=This product has stock or cycle counts. Deactivate it instead.');
+    if (usage.stock_lines) {
+      return res.redirect('/products?error=' + encodeURIComponent(`${target.code} is in stock. Deactivate it instead.`));
+    }
+    if (usage.counts) {
+      return res.redirect('/products?error=' + encodeURIComponent(`${target.code} appears in cycle count history. Deactivate it instead.`));
     }
 
+    // Zero-quantity stock rows are leftovers from counts; they don't block deletion.
+    await dbRun('DELETE FROM inventory WHERE product_id = ?', [targetId]);
     await dbRun('DELETE FROM products WHERE id = ?', [targetId]);
     return res.redirect('/products?success=Product deleted successfully.');
   } catch (error) {
@@ -2783,10 +4253,20 @@ function registerOrderRoutes(config) {
       const filters = {
         status: orderStatuses.includes(req.query.status) ? req.query.status : '',
         plannedFrom: isValidDateInput(req.query.planned_from) ? String(req.query.planned_from || '') : '',
-        plannedTo: isValidDateInput(req.query.planned_to) ? String(req.query.planned_to || '') : ''
+        plannedTo: isValidDateInput(req.query.planned_to) ? String(req.query.planned_to || '') : '',
+        product: String(req.query.product || '').trim()
       };
       const conditions = ['o.order_type = ?'];
       const params = [config.code];
+      if (filters.product) {
+        // Matches orders with at least one item whose product code or description contains the text.
+        conditions.push(`EXISTS (
+          SELECT 1 FROM order_items fi JOIN products fp ON fp.id = fi.product_id
+          WHERE fi.order_id = o.id AND (UPPER(fp.code) LIKE ? OR UPPER(fp.name) LIKE ?)
+        )`);
+        const pattern = `%${filters.product.toUpperCase()}%`;
+        params.push(pattern, pattern);
+      }
       if (filters.status) {
         conditions.push('o.status = ?');
         params.push(filters.status);
@@ -3126,7 +4606,7 @@ app.get('/reports/inventory', ensureAuthenticated, async (req, res) => {
          LEFT JOIN warehouses w ON w.id = inv.warehouse_id
          LEFT JOIN resources r ON r.id = inv.resource_id
          LEFT JOIN products p ON p.id = inv.product_id
-         WHERE inv.warehouse_id IN (${placeholders})
+         WHERE inv.warehouse_id IN (${placeholders}) AND inv.quantity != 0
          ORDER BY w.code ASC, r.code ASC, p.code ASC`,
         warehouses.map((warehouse) => warehouse.id)
       );
@@ -3142,6 +4622,137 @@ app.get('/reports/inventory', ensureAuthenticated, async (req, res) => {
   } catch (error) {
     console.error('Load inventory report error:', error.message);
     res.status(500).send('Unable to load the inventory report.');
+  }
+});
+
+// Batches created by the Create Batch movement function, in the warehouses the user can access.
+const batchReportSelect = `
+  SELECT b.*, p.code AS product_code, p.name AS product_name,
+         w.code AS warehouse_code, w.name AS warehouse_name,
+         mt.code AS movement_type_code, mt.name AS movement_type_name, o.order_type,
+         src.code AS source_code, dst.code AS destination_code, u.full_name AS created_by_name
+  FROM batches b
+  LEFT JOIN products p ON p.id = b.product_id
+  LEFT JOIN warehouses w ON w.id = b.warehouse_id
+  LEFT JOIN movement_types mt ON mt.id = b.movement_type_id
+  LEFT JOIN orders o ON o.id = b.order_id
+  LEFT JOIN resources src ON src.id = b.source_resource_id
+  LEFT JOIN resources dst ON dst.id = b.destination_resource_id
+  LEFT JOIN users u ON u.id = b.created_by`;
+
+const withDocumentLabel = (batch) => {
+  const orderConfig = orderTypes.find((type) => type.code === batch.order_type);
+  return { ...batch, document_label: orderConfig ? orderConfig.documentLabel : 'Document', order_path: orderConfig ? orderConfig.basePath : '' };
+};
+
+app.get('/reports/batches', ensureAuthenticated, async (req, res) => {
+  if (!userMayViewReports(req.session.user.roles)) {
+    return res.status(403).redirect('/transactions?error=' + encodeURIComponent('You do not have permission to view reports.'));
+  }
+
+  try {
+    const warehouses = await loadAccessibleWarehouses(req.session.user.id);
+    const batches = warehouses.length
+      ? await dbAll(
+        `${batchReportSelect}
+         WHERE b.warehouse_id IN (${warehouses.map(() => '?').join(', ')})
+         ORDER BY b.id DESC`,
+        warehouses.map((warehouse) => warehouse.id)
+      )
+      : [];
+
+    res.render('reports_batches', {
+      pageTitle: 'Batch Report',
+      user: req.session.user,
+      batches: batches.map(withDocumentLabel),
+      successMessage: req.query.success || '',
+      errorMessage: req.query.error || ''
+    });
+  } catch (error) {
+    console.error('Load batch report error:', error.message);
+    res.status(500).send('Unable to load the batch report.');
+  }
+});
+
+app.get('/reports/batches/:id', ensureAuthenticated, async (req, res) => {
+  if (!userMayViewReports(req.session.user.roles)) {
+    return res.status(403).redirect('/transactions?error=' + encodeURIComponent('You do not have permission to view reports.'));
+  }
+
+  try {
+    const warehouses = await loadAccessibleWarehouses(req.session.user.id);
+    const batch = await dbGet(`${batchReportSelect} WHERE b.id = ?`, [Number(req.params.id)]);
+    if (!batch || !warehouses.some((warehouse) => warehouse.id === batch.warehouse_id)) {
+      return res.redirect('/reports/batches?error=' + encodeURIComponent('Batch not found.'));
+    }
+
+    let inputs = [];
+    try {
+      inputs = JSON.parse(batch.details || '[]');
+    } catch (parseError) {
+      inputs = [];
+    }
+
+    res.render('report_batch_detail', {
+      pageTitle: `Batch ${batch.batch_number}`,
+      user: req.session.user,
+      batch: withDocumentLabel(batch),
+      inputs,
+      successMessage: req.query.success || '',
+      errorMessage: req.query.error || ''
+    });
+  } catch (error) {
+    console.error('Load batch error:', error.message);
+    res.status(500).send('Unable to load the batch.');
+  }
+});
+
+// Every posting (movements and cycle counts), newest first, in the warehouses the user can access.
+app.get('/reports/posting-log', ensureAuthenticated, async (req, res) => {
+  if (!userMayViewReports(req.session.user.roles)) {
+    return res.status(403).redirect('/transactions?error=' + encodeURIComponent('You do not have permission to view reports.'));
+  }
+
+  try {
+    const warehouses = await loadAccessibleWarehouses(req.session.user.id);
+    const postings = warehouses.length
+      ? await dbAll(
+        `SELECT l.*, p.code AS product_code, p.name AS product_name, w.code AS warehouse_code,
+                mt.code AS movement_type_code, mt.name AS movement_type_name,
+                src.code AS source_code, dst.code AS destination_code, u.full_name AS posted_by_name
+         FROM posting_log l
+         LEFT JOIN products p ON p.id = l.product_id
+         LEFT JOIN warehouses w ON w.id = l.warehouse_id
+         LEFT JOIN movement_types mt ON mt.id = l.movement_type_id
+         LEFT JOIN resources src ON src.id = l.source_resource_id
+         LEFT JOIN resources dst ON dst.id = l.destination_resource_id
+         LEFT JOIN users u ON u.id = l.posted_by
+         WHERE l.warehouse_id IN (${warehouses.map(() => '?').join(', ')})
+         ORDER BY l.posting_number DESC, l.id ASC
+         LIMIT 5000`,
+        warehouses.map((warehouse) => warehouse.id)
+      )
+      : [];
+
+    res.render('reports_posting_log', {
+      pageTitle: 'Posting Log',
+      user: req.session.user,
+      postings: postings.map((posting) => {
+        const orderConfig = orderTypes.find((type) => type.code === posting.order_type);
+        return {
+          ...posting,
+          posting_label: postingNumberLabel(posting.posting_number),
+          transaction: posting.movement_type_code ? `${posting.movement_type_code} ${posting.movement_type_name}` : posting.posting_type,
+          document_label: orderConfig ? orderConfig.documentLabel : '',
+          order_path: orderConfig ? orderConfig.basePath : ''
+        };
+      }),
+      successMessage: req.query.success || '',
+      errorMessage: req.query.error || ''
+    });
+  } catch (error) {
+    console.error('Load posting log error:', error.message);
+    res.status(500).send('Unable to load the posting log.');
   }
 });
 

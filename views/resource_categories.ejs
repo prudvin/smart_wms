@@ -17,9 +17,9 @@
 
       <div class="topbar-content">
         <div class="user-menu">
-          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
             <span>👤</span>
-            <span><%= user.full_name %></span>
+            <span class="user-name"><%= user.full_name %></span>
             <span class="caret">▾</span>
           </button>
           <div class="user-dropdown" role="menu">
@@ -43,9 +43,9 @@
 
       <section class="panel" style="margin-top: 12px;">
         <div class="section-header-row">
-          <h2>Resource category</h2>
+          <h2>Space category</h2>
           <div class="header-actions">
-            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search resource categories..." aria-label="Search resource categories" />
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search space categories..." aria-label="Search space categories" />
             <button type="button" class="btn btn-primary small-btn" id="open-create-resource-panel">Create</button>
           </div>
         </div>
@@ -56,7 +56,7 @@
                 <th>Name</th>
                 <th>Code</th>
                 <th>Allowed Actions</th>
-                <th>Resource Type</th>
+                <th>Space Type</th>
                 <th>Warehouse</th>
                 <th>Description</th>
                 <th>Status</th>
@@ -80,7 +80,7 @@
                       <span class="muted-text">—</span>
                     <% } %>
                   </td>
-                  <td data-label="Resource Type"><%= category.resourceTypeName || '—' %></td>
+                  <td data-label="Space Type"><%= category.resourceTypeName || '—' %></td>
                   <td data-label="Warehouse"><%= category.warehouseName || '—' %></td>
                   <td data-label="Description"><%= category.description || '—' %></td>
                   <td data-label="Status">
@@ -90,10 +90,10 @@
                   </td>
                   <td data-label="Actions">
                     <div class="table-action-buttons icon-only-actions">
-                      <button type="button" class="icon-btn edit-resource-btn" data-id="<%= category.id %>" data-code="<%= category.code %>" data-name="<%= category.name %>" data-description="<%= category.description || '' %>" data-actions="<%= (category.allowedActionList || []).join(',') %>" data-warehouse-id="<%= category.warehouse_id || '' %>" data-resource-type-id="<%= category.resource_type_id || '' %>" title="Edit" aria-label="Edit resource category">
+                      <button type="button" class="icon-btn edit-resource-btn" data-id="<%= category.id %>" data-code="<%= category.code %>" data-name="<%= category.name %>" data-description="<%= category.description || '' %>" data-actions="<%= (category.allowedActionList || []).join(',') %>" data-warehouse-id="<%= category.warehouse_id || '' %>" data-resource-type-id="<%= category.resource_type_id || '' %>" title="Edit" aria-label="Edit space category">
                         ✏️
                       </button>
-                      <button type="submit" form="delete-resource-form-<%= category.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this resource category?');" title="Delete" aria-label="Delete resource category">
+                      <button type="submit" form="delete-resource-form-<%= category.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this space category?');" title="Delete" aria-label="Delete space category">
                         🗑️
                       </button>
                       <form id="delete-resource-form-<%= category.id %>" action="/resource-categories/<%= category.id %>/delete" method="post" style="display:none;"></form>
@@ -108,9 +108,9 @@
     </main>
 
     <div id="resource-panel-backdrop" class="resource-panel-backdrop hidden"></div>
-    <aside id="resource-panel" class="resource-panel" aria-label="Resource category form" aria-hidden="true">
+    <aside id="resource-panel" class="resource-panel" aria-label="Space category form" aria-hidden="true">
       <div class="resource-panel-header">
-        <h3 id="resource-panel-title">Create resource category</h3>
+        <h3 id="resource-panel-title">Create space category</h3>
         <button type="button" class="close-panel-btn" id="close-resource-panel" aria-label="Close">×</button>
       </div>
 
@@ -163,9 +163,9 @@
         </label>
 
         <label>
-          <span>Resource type</span>
+          <span>Space type</span>
           <select name="resource_type_id" id="resource-type-id" class="input" required>
-            <option value="">Select resource type</option>
+            <option value="">Select space type</option>
             <% if (resourceTypes && resourceTypes.length) { %>
               <% resourceTypes.forEach((resourceType) => { %>
                 <option value="<%= resourceType.id %>"><%= resourceType.name %> (<%= resourceType.code %>)</option>
@@ -200,7 +200,7 @@
 
       function openResourcePanel({ mode, code = '', name = '', description = '', actions = [], warehouseId = '', resourceTypeId = '' }) {
         resourceMode.value = mode;
-        resourcePanelTitle.textContent = mode === 'edit' ? 'Edit resource category' : 'Create resource category';
+        resourcePanelTitle.textContent = mode === 'edit' ? 'Edit space category' : 'Create space category';
         resourceCode.value = code;
         resourceName.value = name;
         resourceDescription.value = description;
@@ -275,54 +275,6 @@
       })();
     </script>
 
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        const menuItems = document.querySelectorAll('.menu-item');
-
-        function closeAllMenus() {
-          menuItems.forEach((item) => {
-            item.classList.remove('open');
-            const submenu = item.querySelector('.menu-submenu');
-            if (submenu) submenu.style.display = 'none';
-          });
-        }
-
-        menuItems.forEach((item) => {
-          const trigger = item.querySelector('.menu-trigger');
-          const submenu = item.querySelector('.menu-submenu');
-
-          if (!trigger || !submenu) return;
-
-          trigger.addEventListener('click', (event) => {
-            const href = trigger.getAttribute('href');
-
-            if (href === '#') {
-              event.preventDefault();
-              const shouldOpen = !item.classList.contains('open');
-              closeAllMenus();
-
-              if (shouldOpen) {
-                item.classList.add('open');
-                submenu.style.display = 'block';
-              }
-            }
-          });
-
-          item.addEventListener('mouseleave', () => {
-            if (!item.matches(':focus-within')) {
-              item.classList.remove('open');
-              submenu.style.display = 'none';
-            }
-          });
-        });
-
-        document.addEventListener('click', (event) => {
-          if (!event.target.closest('.menu-item')) {
-            closeAllMenus();
-          }
-        });
-      });
-    </script>
     <script src="/js/user-menu.js"></script>
   </body>
 </html>

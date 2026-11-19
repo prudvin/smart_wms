@@ -8,21 +8,18 @@
   </head>
   <body>
     <header class="topbar">
-      <div class="topbar-brand">
+      <div class="topbar-content">
         <div class="brand">S</div>
-        <div class="brand-copy">
-          <div class="company-name">SBP Consulting Pvt. Ltd.</div>
-          <div class="company-subtitle">HR Management</div>
+        <div>
+          <strong>SmartWMS</strong>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button class="nav-icon-btn" type="button" aria-label="Notifications">◔</button>
-        <button class="nav-icon-btn" type="button" aria-label="Menu">☰</button>
         <div class="user-menu">
-          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
             <span class="avatar">P</span>
-            <span><%= user.full_name %></span>
+            <span class="user-name"><%= user.full_name %></span>
             <span class="caret">▾</span>
           </button>
           <div class="user-dropdown" role="menu">
@@ -91,54 +88,6 @@
 
     </main>
 
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        const menuItems = document.querySelectorAll('.menu-item');
-
-        function closeAllMenus() {
-          menuItems.forEach((item) => {
-            item.classList.remove('open');
-            const submenu = item.querySelector('.menu-submenu');
-            if (submenu) submenu.style.display = 'none';
-          });
-        }
-
-        menuItems.forEach((item) => {
-          const trigger = item.querySelector('.menu-trigger');
-          const submenu = item.querySelector('.menu-submenu');
-
-          if (!trigger || !submenu) return;
-
-          trigger.addEventListener('click', (event) => {
-            const href = trigger.getAttribute('href');
-
-            if (href === '#') {
-              event.preventDefault();
-              const shouldOpen = !item.classList.contains('open');
-              closeAllMenus();
-
-              if (shouldOpen) {
-                item.classList.add('open');
-                submenu.style.display = 'block';
-              }
-            }
-          });
-
-          item.addEventListener('mouseleave', () => {
-            if (!item.matches(':focus-within')) {
-              item.classList.remove('open');
-              submenu.style.display = 'none';
-            }
-          });
-        });
-
-        document.addEventListener('click', (event) => {
-          if (!event.target.closest('.menu-item')) {
-            closeAllMenus();
-          }
-        });
-      });
-    </script>
     <script src="/js/user-menu.js"></script>
   </body>
 </html>

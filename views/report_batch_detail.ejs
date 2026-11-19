@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
+            <span>👤</span>
+            <span class="user-name"><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success" style="margin-top: 12px;"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error" style="margin-top: 12px;"><%= errorMessage %></div>
+      <% } %>
+
+      <p class="breadcrumb" style="margin-top: 12px;"><a href="/reports/batches">← Batches</a></p>
+
+      <section class="panel">
+        <div class="section-header-row">
+          <h2>Batch <%= batch.batch_number %></h2>
+        </div>
+        <dl class="order-header-grid">
+          <div><dt>Product</dt><dd><%= batch.product_code ? batch.product_code + ' — ' + batch.product_name : '—' %></dd></div>
+          <div><dt>Quantity</dt><dd><%= batch.quantity %> <%= batch.uom || '' %></dd></div>
+          <div><dt>Warehouse</dt><dd><%= batch.warehouse_code ? batch.warehouse_code + ' — ' + batch.warehouse_name : '—' %></dd></div>
+          <div><dt>Movement Type</dt><dd><%= batch.movement_type_code ? batch.movement_type_code + ' ' + batch.movement_type_name : '—' %></dd></div>
+          <div>
+            <dt><%= batch.document_label %></dt>
+            <dd>
+              <% if (batch.document_number && batch.order_path && batch.order_id) { %>
+                <a href="<%= batch.order_path %>/<%= batch.order_id %>"><%= batch.document_number %></a>
+              <% } else { %>
+                <%= batch.document_number || '—' %>
+              <% } %>
+            </dd>
+          </div>
+          <div><dt>Source Space</dt><dd><%= batch.source_code || '—' %></dd></div>
+          <div><dt>Destination Space</dt><dd><%= batch.destination_code || '—' %></dd></div>
+          <div><dt>Created By</dt><dd><%= batch.created_by_name || '—' %></dd></div>
+          <div><dt>Created At</dt><dd><%= batch.created_at %></dd></div>
+        </dl>
+      </section>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Input fields entered</h2>
+        </div>
+        <p class="muted-text">The movement's input fields as they were entered when this batch was created.</p>
+        <div class="table-wrapper">
+          <table class="resource-table">
+            <thead>
+              <tr>
+                <th>Field</th>
+                <th>Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% inputs.forEach((input) => { %>
+                <tr>
+                  <td data-label="Field"><%= input.label || input.code %></td>
+                  <td data-label="Value"><%= input.value || '—' %></td>
+                </tr>
+              <% }) %>
+              <% if (!inputs.length) { %>
+                <tr class="empty-row"><td colspan="2" class="muted-text">No input fields were recorded.</td></tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

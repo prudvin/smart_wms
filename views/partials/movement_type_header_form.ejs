@@ -1,0 +1,25 @@
+<%# Header fields shared by the create panel (movement_types.ejs) and the edit panel (movement_type_detail.ejs). %>
+<% const current = typeof movementType !== 'undefined' && movementType ? movementType : {}; %>
+<% const isEdit = Boolean(current.id); %>
+<label>
+  <span>Name</span>
+  <input type="text" name="name" class="input" value="<%= current.name || '' %>" required />
+</label>
+
+<label>
+  <span>Three digit ID</span>
+  <input type="text" name="code" class="input" inputmode="numeric" maxlength="3" pattern="[0-9]{3}" value="<%= current.code || '' %>" <%= isEdit ? 'disabled' : 'required' %> />
+</label>
+
+<label>
+  <span>Description</span>
+  <input type="text" name="description" class="input" value="<%= current.description || '' %>" />
+</label>
+
+<label>
+  <span>Status</span>
+  <select name="is_active" class="input">
+    <option value="1" <%= current.is_active === 0 ? '' : 'selected' %>>Active</option>
+    <option value="0" <%= current.is_active === 0 ? 'selected' : '' %>>Inactive</option>
+  </select>
+</label>

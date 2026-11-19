@@ -103,15 +103,15 @@ async function login(port, username, password) {
     assert.equal(chosen.headers.location, '/transactions', 'Choosing a warehouse should open Transactions');
 
     const transactionsPage = await sendForm(port, '/transactions', 'GET', {}, counter.cookies);
-    assert.match(transactionsPage.body, /Warehouse:<\/span>\s*<strong>WH_MAIN/, 'Transactions should show the selected warehouse');
-    assert.match(transactionsPage.body, /href="\/transactions\/warehouse">Change/, 'Users with several warehouses can change it');
+    assert.match(transactionsPage.body, /current-warehouse">\s*<strong>WH_MAIN/, 'Transactions should show the selected warehouse');
+    assert.match(transactionsPage.body, /href="\/transactions\/warehouse" title="Change warehouse"/, 'Users with several warehouses can change it');
     assert.match(transactionsPage.body, /href="\/transactions\/cycle-count"/, 'Inventory users should see Cycle Count');
     assert.match(transactionsPage.body, /href="\/transactions\/blind-cycle-count"/, 'Inventory users should see Blind Cycle Count');
 
     const viewer = await login(port, 'viewer', 'secret1');
     await sendForm(port, '/transactions/warehouse', 'POST', { warehouse_id: bin.warehouse_id }, viewer.cookies);
     const viewerPage = await sendForm(port, '/transactions', 'GET', {}, viewer.cookies);
-    assert.match(viewerPage.body, /Warehouse:<\/span>/, 'The viewer should be past the warehouse picker');
+    assert.match(viewerPage.body, /current-warehouse">/, 'The viewer should be past the warehouse picker');
     assert.doesNotMatch(viewerPage.body, /href="\/transactions\/cycle-count"/, 'Users without the inventory role should not see counts');
     const viewerCount = await sendForm(port, '/transactions/cycle-count', 'GET', {}, viewer.cookies);
     assert.match(redirectMessage(viewerCount), /do not have permission/i, 'Users without the inventory role cannot open a count');
@@ -184,7 +184,7 @@ async function login(port, username, password) {
     assert.match(recent.body, /CC-\d{6}/);
 
     const deleteProduct = await sendForm(port, `/products/${bolt.id}/delete`, 'POST', {}, admin.cookies);
-    assert.match(redirectMessage(deleteProduct), /stock or cycle counts/i, 'Products with stock should not be deletable');
+    assert.match(redirectMessage(deleteProduct), /is in stock|cycle count history/i, 'Products with stock or counts should not be deletable');
 
     console.log('Transactions test passed');
     server.close();

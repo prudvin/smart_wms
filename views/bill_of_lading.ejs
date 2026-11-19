@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <style>
+      /* Printed document: black on white A4, whatever the app theme. */
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #e5e7eb; color: #000; font-family: Aptos, 'Segoe UI', Arial, sans-serif; font-size: 10.5pt; }
+      .print-toolbar { display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: #111827; color: #f3f4f6; }
+      .print-toolbar button { font: inherit; padding: 6px 14px; border-radius: 6px; border: none; background: #2563eb; color: #fff; cursor: pointer; }
+      .document { width: 210mm; min-height: 297mm; margin: 16px auto; padding: 14mm; background: #fff; }
+      .doc-header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #000; padding-bottom: 6mm; }
+      .doc-header h1 { margin: 0; font-size: 20pt; letter-spacing: 1px; }
+      .doc-header .company { font-size: 12pt; font-weight: 700; }
+      .doc-meta { text-align: right; }
+      .doc-meta div { margin-bottom: 1mm; }
+      .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin: 6mm 0; }
+      .box { border: 1px solid #000; padding: 3mm 4mm; min-height: 30mm; }
+      .box h2 { margin: 0 0 2mm; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.5px; color: #374151; }
+      .box p { margin: 0 0 1mm; }
+      .transport { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid #000; margin-bottom: 6mm; }
+      .transport div { padding: 2mm 3mm; border-right: 1px solid #000; }
+      .transport div:last-child { border-right: none; }
+      .transport span { display: block; font-size: 8pt; text-transform: uppercase; color: #374151; }
+      .transport strong { font-size: 11pt; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { border: 1px solid #000; padding: 2mm; text-align: left; vertical-align: top; }
+      th { background: #f3f4f6; font-size: 9pt; text-transform: uppercase; }
+      td.number, th.number { text-align: right; }
+      tfoot td { font-weight: 700; }
+      .remarks { margin: 6mm 0; border: 1px solid #000; padding: 3mm 4mm; min-height: 18mm; }
+      .remarks span { font-size: 9pt; text-transform: uppercase; color: #374151; }
+      .signatures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6mm; margin-top: 10mm; }
+      .signature { border-top: 1px solid #000; padding-top: 2mm; font-size: 9pt; }
+      .signature strong { display: block; font-size: 10pt; }
+      .footer { margin-top: 8mm; font-size: 8pt; color: #4b5563; }
+      @media print {
+        @page { size: A4; margin: 0; }
+        body { background: #fff; }
+        .print-toolbar { display: none; }
+        .document { margin: 0; width: auto; min-height: 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="print-toolbar">
+      <strong><%= pageTitle %></strong>
+      <button type="button" onclick="window.print()">Print</button>
+      <button type="button" onclick="window.close()" style="background:#374151;">Close</button>
+    </div>
+
+    <div class="document">
+      <div class="doc-header">
+        <div>
+          <h1>BILL OF LADING</h1>
+          <div class="company">SmartWMS</div>
+        </div>
+        <div class="doc-meta">
+          <div>B/L No. <strong>BL-<%= order.document_number %></strong></div>
+          <div>Outbound Delivery <strong><%= order.document_number %></strong></div>
+          <div>Date <strong><%= order.delivered_at ? order.delivered_at.slice(0, 10) : (order.planned_date || order.document_date || '') %></strong></div>
+          <% if (order.reference) { %><div>Reference <strong><%= order.reference %></strong></div><% } %>
+        </div>
+      </div>
+
+      <div class="parties">
+        <div class="box">
+          <h2>Shipper / Ship From</h2>
+          <p><strong><%= order.warehouse_name || order.warehouse_code %></strong> (<%= order.warehouse_code %>)</p>
+          <% if (order.warehouse_address) { %><p style="white-space: pre-line;"><%= order.warehouse_address %></p><% } %>
+        </div>
+        <div class="box">
+          <h2>Consignee / Ship To</h2>
+          <p><strong><%= order.partner_name || '—' %></strong><%= order.partner_code ? ' (' + order.partner_code + ')' : '' %></p>
+          <% if (order.partner_address) { %><p style="white-space: pre-line;"><%= order.partner_address %></p><% } %>
+          <% const cityLine = [order.partner_postal_code, order.partner_city].filter(Boolean).join(' '); %>
+          <% if (cityLine || order.partner_country) { %><p><%= [cityLine, order.partner_country].filter(Boolean).join(', ') %></p><% } %>
+          <% if (order.partner_phone) { %><p>Phone: <%= order.partner_phone %></p><% } %>
+          <% if (order.partner_tax_number) { %><p>Tax No.: <%= order.partner_tax_number %></p><% } %>
+        </div>
+      </div>
+
+      <div class="transport">
+        <div><span>Truck Number</span><strong><%= order.truck_number || '' %>&nbsp;</strong></div>
+        <div><span>Planned Issue Date</span><strong><%= order.planned_date || '' %>&nbsp;</strong></div>
+        <div><span>Delivered</span><strong><%= order.delivered_at || '' %>&nbsp;</strong></div>
+        <div><span>Status</span><strong><%= order.status %></strong></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>Product</th>
+            <th>Description</th>
+            <th>Batch</th>
+            <th class="number">Quantity</th>
+            <th>UoM</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% order.items.forEach((item) => { %>
+            <tr>
+              <td><%= item.item_number %></td>
+              <td><%= item.product_code || '' %></td>
+              <td><%= item.product_name || '' %></td>
+              <td><%= item.batch || '' %></td>
+              <td class="number"><%= item.processed_quantity %></td>
+              <td><%= item.uom || '' %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+        <tfoot>
+          <% totals.forEach((total) => { %>
+            <tr>
+              <td colspan="4">Total</td>
+              <td class="number"><%= total.quantity %></td>
+              <td><%= total.uom %></td>
+            </tr>
+          <% }) %>
+        </tfoot>
+      </table>
+
+      <div class="remarks">
+        <span>Remarks</span>
+        <% if (order.notes) { %><p style="white-space: pre-line;"><%= order.notes %></p><% } %>
+      </div>
+
+      <div class="signatures">
+        <div class="signature"><strong>Shipper</strong>Name, signature and date</div>
+        <div class="signature"><strong>Carrier / Driver</strong>Name, signature and date</div>
+        <div class="signature"><strong>Consignee</strong>Received in good order and condition</div>
+      </div>
+
+      <div class="footer">Printed <%= printedAt %> by <%= printedBy %></div>
+    </div>
+
+    <script>window.addEventListener('load', () => window.print());</script>
+  </body>
+</html>

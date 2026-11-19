@@ -95,19 +95,19 @@ async function sendForm(serverPort, path, method, formData, cookies = []) {
 
       const resourceTypesPage = await sendForm(port, '/resource-types', 'GET', {}, [sessionCookie]);
       assert.equal(resourceTypesPage.statusCode, 200, 'Resource type page should load successfully');
-      assert.match(resourceTypesPage.body, /Resource type list/i, 'Resource type page should render a list heading');
+      assert.match(resourceTypesPage.body, /<h2>Space type<\/h2>/i, 'Resource type page should render a list heading');
       assert.match(resourceTypesPage.body, /Pricing priority/i, 'Resource type page should include pricing priority');
       assert.match(resourceTypesPage.body, /Create/i, 'Resource type page should include a create action');
 
       const dashboardPage = await sendForm(port, '/dashboard', 'GET', {}, [sessionCookie]);
-      assert.match(dashboardPage.body, /href="\/warehouses"/i, 'Configuration menu should include Warehouse');
+      assert.match(dashboardPage.body, /href="\/warehouses"/i, 'Master Data menu should include Warehouse');
       assert.ok(dashboardPage.body.indexOf('/warehouses') < dashboardPage.body.indexOf('/resource-categories'), 'Warehouse should appear before Resource Category');
       assert.ok(dashboardPage.body.indexOf('/resource-categories') < dashboardPage.body.indexOf('/resource-types'), 'Resource Category should appear before Resource Type');
-      assert.match(dashboardPage.body, /href="\/resources"/i, 'Configuration menu should include Resource');
+      assert.match(dashboardPage.body, /href="\/resources"/i, 'Master Data menu should include Resource');
 
       const resourcesPage = await sendForm(port, '/resources', 'GET', {}, [sessionCookie]);
       assert.equal(resourcesPage.statusCode, 200, 'Resource page should load successfully');
-      assert.match(resourcesPage.body, /Resource list/i, 'Resource page should render a list heading');
+      assert.match(resourcesPage.body, /<h2>Space<\/h2>/i, 'Resource page should render a list heading');
       assert.match(resourcesPage.body, /Create/i, 'Resource page should include a create action');
       assert.match(resourcesPage.body, /name="warehouse_id"/i, 'Resource form should include a warehouse selector');
       assert.match(resourcesPage.body, /name="resource_category_id"/i, 'Resource form should include a resource category selector');
@@ -131,12 +131,12 @@ async function sendForm(serverPort, path, method, formData, cookies = []) {
 
       const resourceTypePage = await sendForm(port, '/resource-types', 'GET', {}, [sessionCookie]);
       assert.match(resourceTypePage.body, /name="resource_category_id"/i, 'Resource type form should include a resource category selector');
-      assert.match(resourceTypePage.body, /Resource category/i, 'Resource type table should show the assigned resource category');
+      assert.match(resourceTypePage.body, /Space category/i, 'Resource type table should show the assigned resource category');
       assert.match(resourceTypePage.body, /BIN/i, 'Resource types should be associated with a resource category');
 
       const resourceTypeSelectPage = await sendForm(port, '/resource-categories', 'GET', {}, [sessionCookie]);
       assert.match(resourceTypeSelectPage.body, /name="resource_type_id"/i, 'Resource category form should include a resource type selector');
-      assert.match(resourceTypeSelectPage.body, /Resource type/i, 'Resource category table should show the assigned resource type');
+      assert.match(resourceTypeSelectPage.body, /Space type/i, 'Resource category table should show the assigned resource type');
       assert.match(resourceTypeSelectPage.body, /name="warehouse_id"/i, 'Resource category form should include a warehouse selector');
       assert.match(resourceTypeSelectPage.body, /Warehouse/i, 'Resource category table should show the assigned warehouse');
 

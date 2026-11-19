@@ -17,15 +17,16 @@
           <div class="alert"><%= error %></div>
         <% } %>
 
+        <%# TODO REMOVE BEFORE DEPLOYMENT: development-only default credentials prefilled below. %>
         <form action="/login" method="post">
           <div class="form-row">
             <label class="label" for="username">Username</label>
-            <input id="username" class="input" type="text" name="username" required />
+            <input id="username" class="input" type="text" name="username" value="superuser" required />
           </div>
 
           <div class="form-row">
             <label class="label" for="password">Password</label>
-            <input id="password" class="input" type="password" name="password" required />
+            <input id="password" class="input" type="password" name="password" value="welcome5" required />
           </div>
 
           <button class="btn btn-primary" type="submit">Sign in</button>

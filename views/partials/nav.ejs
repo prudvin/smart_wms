@@ -16,29 +16,36 @@
     ] },
     { label: 'Master Data', links: [
       { label: 'Products', href: '/products' },
-      { label: 'Partners', href: '/partners' }
-    ] },
-    { label: 'Configuration', links: [
+      { label: 'Partners', href: '/partners' },
       { label: 'Warehouse', href: '/warehouses' },
-      { label: 'Resource Category', href: '/resource-categories' },
-      { label: 'Resource Type', href: '/resource-types' },
-      { label: 'Resource', href: '/resources' },
+      { label: 'Space Category', href: '/resource-categories' },
+      { label: 'Space Type', href: '/resource-types' },
+      { label: 'Space', href: '/resources' },
       { label: 'Movement Type', href: '/movement-types' }
     ] },
     { label: 'Reports', reportsOnly: true, links: [
       { label: 'Cycle Count', href: '/reports/cycle-counts' },
-      { label: 'Inventory', href: '/reports/inventory' }
+      { label: 'Inventory', href: '/reports/inventory' },
+      { label: 'Batches', href: '/reports/batches' },
+      { label: 'Posting Log', href: '/reports/posting-log' }
     ] },
     { label: 'Admin', adminOnly: true, links: [
       { label: 'Users', href: '/users' }
     ] }
   ];
 %>
-    <nav class="menu-bar" aria-label="Main navigation">
+    <button type="button" class="menu-toggle" aria-controls="main-menu" aria-expanded="false" aria-label="Open menu">☰</button>
+    <div class="menu-backdrop" hidden></div>
+    <nav class="menu-bar" id="main-menu" aria-label="Main navigation">
+      <div class="menu-drawer-header">
+        <strong>Menu</strong>
+        <button type="button" class="menu-close" aria-label="Close menu">×</button>
+      </div>
       <% menu.filter((entry) => (!entry.adminOnly || isAdmin) && (!entry.reportsOnly || canViewReports)).forEach((entry) => { %>
         <% if (entry.links) { %>
-          <div class="menu-item<%= entry.links.some((link) => isAt(link.href)) ? ' active' : '' %>">
-            <a class="menu-trigger" href="#"><%= entry.label %> ▾</a>
+          <% const inSection = entry.links.some((link) => isAt(link.href)); %>
+          <div class="menu-item<%= entry.adminOnly ? ' menu-item-bottom' : '' %><%= inSection ? ' active open' : '' %>">
+            <a class="menu-trigger" href="#" role="button" aria-expanded="<%= inSection %>"><%= entry.label %> <span class="menu-caret" aria-hidden="true">▾</span></a>
             <div class="menu-submenu">
               <% entry.links.forEach((link) => { %>
                 <a href="<%= link.href %>"<%- isAt(link.href) ? ' class="current" aria-current="page"' : '' %>><%= link.label %></a>
@@ -52,3 +59,4 @@
         <% } %>
       <% }) %>
     </nav>
+    <script src="/js/nav.js" defer></script>

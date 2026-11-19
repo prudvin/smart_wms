@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <style>
+      /* Labels print black on white, whatever the app theme; one label per 100 × 50 mm cell. */
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #e5e7eb; color: #000; font-family: Aptos, 'Segoe UI', Arial, sans-serif; }
+      .label-toolbar { display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: #111827; color: #f3f4f6; }
+      .label-toolbar button { font: inherit; padding: 6px 14px; border-radius: 6px; border: none; background: #2563eb; color: #fff; cursor: pointer; }
+      .label-sheet { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px; }
+      .space-label {
+        width: 100mm; height: 50mm; padding: 4mm 6mm; background: #fff; border: 1px dashed #9ca3af;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2mm;
+        break-inside: avoid; page-break-inside: avoid; overflow: hidden;
+      }
+      .space-label .barcode { width: 100%; height: 22mm; display: block; }
+      .space-label .label-code { font-family: Consolas, 'Courier New', monospace; font-size: 11pt; letter-spacing: 1px; }
+      .space-label .label-name { font-size: 18pt; font-weight: 700; text-align: center; line-height: 1.1; max-width: 100%; overflow-wrap: anywhere; }
+      .space-label .label-warning { font-size: 9pt; color: #b91c1c; }
+      .empty-note { padding: 24px 16px; }
+      @media print {
+        @page { margin: 8mm; }
+        body { background: #fff; }
+        .label-toolbar { display: none; }
+        .label-sheet { padding: 0; gap: 4mm; }
+        .space-label { border-color: #d1d5db; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="label-toolbar">
+      <strong><%= labels.length %> <%= labels.length === 1 ? 'label' : 'labels' %></strong>
+      <button type="button" onclick="window.print()">Print</button>
+      <button type="button" onclick="window.close()" style="background:#374151;">Close</button>
+    </div>
+    <% if (!labels.length) { %>
+      <p class="empty-note">No spaces selected to print.</p>
+    <% } %>
+    <div class="label-sheet">
+      <% labels.forEach((label) => { %>
+        <div class="space-label">
+          <div class="label-name"><%= label.name || label.code %></div>
+          <% if (label.barcode) { %>
+            <%- label.barcode %>
+          <% } else { %>
+            <div class="label-warning">This code has characters a barcode cannot hold.</div>
+          <% } %>
+        </div>
+      <% }) %>
+    </div>
+    <% if (labels.length) { %>
+      <script>window.addEventListener('load', () => window.print());</script>
+    <% } %>
+  </body>
+</html>

@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
+            <span>👤</span>
+            <span class="user-name"><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <p class="breadcrumb"><a href="/movement-types">← Movement Types</a></p>
+
+      <section class="panel">
+        <div class="section-header-row">
+          <h2>Movement type <%= movementType.code %></h2>
+          <div class="header-actions">
+            <span class="status-badge <%= movementType.is_active ? 'active' : 'inactive' %>"><%= movementType.is_active ? 'Active' : 'Inactive' %></span>
+            <button type="button" class="btn btn-secondary small-btn" id="open-header-panel">Edit header</button>
+            <form action="/movement-types/<%= movementType.id %>/delete" method="post" class="table-action-form" onsubmit="return confirm('Delete this movement type and all its items?');">
+              <button type="submit" class="btn btn-danger small-btn">Delete</button>
+            </form>
+          </div>
+        </div>
+
+        <dl class="order-header-grid">
+          <div><dt>Name</dt><dd><%= movementType.name %></dd></div>
+          <div><dt>ID</dt><dd><%= movementType.code %></dd></div>
+          <div><dt>Order Type</dt><dd><%= movementType.order_type_label || 'None' %> <span class="muted-text">(from the screen design)</span></dd></div>
+          <div><dt>Description</dt><dd><%= movementType.description || '—' %></dd></div>
+          <div><dt>Status</dt><dd><%= movementType.is_active ? 'Active' : 'Inactive' %></dd></div>
+        </dl>
+      </section>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Items</h2>
+          <div class="header-actions">
+            <button type="button" class="btn btn-primary small-btn" id="open-create-item-panel">Add item</button>
+          </div>
+        </div>
+        <p class="muted-text">Each item allows one source → destination move. Add several items to allow several sources for a destination or several destinations for a source. Priority 1 is preferred first.</p>
+        <div class="table-wrapper">
+          <table class="resource-table" data-sortable>
+            <thead>
+              <tr>
+                <th data-sort="text">Source Space Type</th>
+                <th data-sort="text">Destination Space Type</th>
+                <th data-sort="number">Priority</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% items.forEach((item) => { %>
+                <tr>
+                  <td data-label="Source Space Type"><%= item.source_resource_type_name || item.source_resource_type_code || '—' %></td>
+                  <td data-label="Destination Space Type"><%= item.destination_resource_type_name || item.destination_resource_type_code || '—' %></td>
+                  <td data-label="Priority"><%= item.priority %></td>
+                  <td data-label="Actions">
+                    <div class="table-action-buttons icon-only-actions">
+                      <button type="button" class="icon-btn edit-item-btn" data-id="<%= item.id %>" data-source-resource-type-id="<%= item.source_resource_type_id %>" data-destination-resource-type-id="<%= item.destination_resource_type_id %>" data-priority="<%= item.priority %>" title="Edit" aria-label="Edit item">
+                        ✏️
+                      </button>
+                      <button type="submit" form="delete-item-form-<%= item.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this item?');" title="Delete" aria-label="Delete item">
+                        🗑️
+                      </button>
+                      <form id="delete-item-form-<%= item.id %>" action="/movement-types/<%= movementType.id %>/items/<%= item.id %>/delete" method="post" style="display:none;"></form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+              <% if (!items.length) { %>
+                <tr class="empty-row"><td colspan="4" class="muted-text">No items yet. Use “Add item” to add the first source and destination.</td></tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Screen design</h2>
+        </div>
+        <p class="muted-text">Selection fields are asked for first to choose what the movement works on (Goods Receipt asks for a purchase order, Goods Issue for an outbound delivery). Input fields are entered for every posting. Fields are shown in sequence order.</p>
+
+        <% screenFieldAreas.forEach((area) => { %>
+          <% const assigned = screen[area.code]; %>
+          <div class="section-header-row" style="margin-top: 12px;">
+            <h3><%= area.label %></h3>
+            <div class="header-actions">
+              <button type="button" class="btn btn-primary small-btn open-create-screen-field-panel" data-area="<%= area.code %>" data-area-label="<%= area.singular %>">Add <%= area.singular %></button>
+            </div>
+          </div>
+          <div class="table-wrapper">
+            <table class="resource-table screen-field-table" data-area="<%= area.code %>">
+              <thead>
+                <tr>
+                  <th>Sequence</th>
+                  <th>Field</th>
+                  <th>Required</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% assigned.forEach((field) => { %>
+                  <tr>
+                    <td data-label="Sequence"><%= field.sequence %></td>
+                    <td data-label="Field"><%= field.label %></td>
+                    <td data-label="Required"><%= field.is_required ? 'Yes' : 'No' %></td>
+                    <td data-label="Actions">
+                      <div class="table-action-buttons icon-only-actions">
+                        <button type="button" class="icon-btn edit-screen-field-btn" data-id="<%= field.id %>" data-area="<%= area.code %>" data-area-label="<%= area.singular %>" data-screen-field-id="<%= field.screen_field_id %>" data-sequence="<%= field.sequence %>" data-required="<%= field.is_required %>" data-order-field="<%= field.order_type ? '1' : '' %>" title="Edit" aria-label="Edit <%= field.label %>">
+                          ✏️
+                        </button>
+                        <button type="submit" form="delete-screen-field-form-<%= field.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Remove <%= field.label %> from the screen design?');" title="Remove" aria-label="Remove <%= field.label %>">
+                          🗑️
+                        </button>
+                        <form id="delete-screen-field-form-<%= field.id %>" action="/movement-types/<%= movementType.id %>/screen-fields/<%= field.id %>/delete" method="post" style="display:none;"></form>
+                      </div>
+                    </td>
+                  </tr>
+                <% }) %>
+                <% if (!assigned.length) { %>
+                  <tr class="empty-row"><td colspan="4" class="muted-text">No <%= area.label.toLowerCase() %> yet.</td></tr>
+                <% } %>
+              </tbody>
+            </table>
+          </div>
+        <% }) %>
+      </section>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Functions</h2>
+          <div class="header-actions">
+            <button type="button" class="btn btn-primary small-btn" id="open-create-function-panel">Add function</button>
+          </div>
+        </div>
+        <p class="muted-text">Functions run in sequence order after the selection and input fields are posted.</p>
+        <div class="table-wrapper">
+          <table class="resource-table function-table">
+            <thead>
+              <tr>
+                <th>Sequence</th>
+                <th>Function</th>
+                <th>What it does</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% movementFunctions.forEach((movementFunction) => { %>
+                <tr>
+                  <td data-label="Sequence"><%= movementFunction.sequence %></td>
+                  <td data-label="Function"><%= movementFunction.label %></td>
+                  <td data-label="What it does"><%= movementFunction.description || '—' %></td>
+                  <td data-label="Actions">
+                    <div class="table-action-buttons icon-only-actions">
+                      <button type="button" class="icon-btn edit-function-btn" data-id="<%= movementFunction.id %>" data-function-id="<%= movementFunction.function_id %>" data-sequence="<%= movementFunction.sequence %>" title="Edit" aria-label="Edit <%= movementFunction.label %>">
+                        ✏️
+                      </button>
+                      <button type="submit" form="delete-function-form-<%= movementFunction.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Remove <%= movementFunction.label %> from this movement type?');" title="Remove" aria-label="Remove <%= movementFunction.label %>">
+                        🗑️
+                      </button>
+                      <form id="delete-function-form-<%= movementFunction.id %>" action="/movement-types/<%= movementType.id %>/functions/<%= movementFunction.id %>/delete" method="post" style="display:none;"></form>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+              <% if (!movementFunctions.length) { %>
+                <tr class="empty-row"><td colspan="4" class="muted-text">No functions yet.</td></tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="movement-type-panel-backdrop" class="resource-panel-backdrop hidden"></div>
+
+    <aside id="header-panel" class="resource-panel" aria-label="Edit header" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3>Edit header</h3>
+        <button type="button" class="close-panel-btn" data-close-panel aria-label="Close">×</button>
+      </div>
+
+      <form action="/movement-types/<%= movementType.id %>" method="post" class="resource-panel-form">
+        <%- include('partials/movement_type_header_form') %>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" data-close-panel>Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <aside id="item-panel" class="resource-panel" aria-label="Item form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3 id="item-panel-title">Add item</h3>
+        <button type="button" class="close-panel-btn" data-close-panel aria-label="Close">×</button>
+      </div>
+
+      <form id="item-panel-form" action="/movement-types/<%= movementType.id %>/items" method="post" class="resource-panel-form">
+        <label>
+          <span>Source space type</span>
+          <select id="item-source-resource-type" name="source_resource_type_id" class="input" required>
+            <option value="">Select source space type</option>
+            <% resourceTypes.forEach((resourceType) => { %>
+              <option value="<%= resourceType.id %>"><%= resourceType.warehouse_code ? resourceType.warehouse_code + ' · ' : '' %><%= resourceType.name %> (<%= resourceType.code %>)</option>
+            <% }) %>
+          </select>
+        </label>
+
+        <label>
+          <span>Destination space type</span>
+          <select id="item-destination-resource-type" name="destination_resource_type_id" class="input" required>
+            <option value="">Select destination space type</option>
+            <% resourceTypes.forEach((resourceType) => { %>
+              <option value="<%= resourceType.id %>"><%= resourceType.warehouse_code ? resourceType.warehouse_code + ' · ' : '' %><%= resourceType.name %> (<%= resourceType.code %>)</option>
+            <% }) %>
+          </select>
+        </label>
+
+        <label>
+          <span>Priority</span>
+          <input type="number" id="item-priority" name="priority" class="input" min="1" step="1" value="<%= nextPriority %>" required />
+        </label>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" data-close-panel>Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <aside id="screen-field-panel" class="resource-panel" aria-label="Screen field form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3 id="screen-field-panel-title">Add field</h3>
+        <button type="button" class="close-panel-btn" data-close-panel aria-label="Close">×</button>
+      </div>
+
+      <form id="screen-field-panel-form" action="/movement-types/<%= movementType.id %>/screen-fields" method="post" class="resource-panel-form">
+        <label>
+          <span>Field</span>
+          <select id="screen-field-select" name="screen_field_id" class="input" required>
+            <option value="">Select field</option>
+            <% screenFieldCatalog.forEach((field) => { %>
+              <% const alreadyUsed = screen[field.area] && screen[field.area].some((assignedField) => assignedField.screen_field_id === field.id); %>
+              <option value="<%= field.id %>" data-area="<%= field.area %>" data-used="<%= alreadyUsed ? '1' : '' %>" data-order-field="<%= field.order_type ? '1' : '' %>"><%= field.label %></option>
+            <% }) %>
+          </select>
+        </label>
+
+        <label>
+          <span>Sequence</span>
+          <input type="number" id="screen-field-sequence" name="sequence" class="input" min="1" step="1" required />
+        </label>
+
+        <label class="checkbox-option" style="align-self: flex-start;">
+          <input type="checkbox" id="screen-field-required" name="is_required" value="1" />
+          <span>Required</span>
+        </label>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" data-close-panel>Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <aside id="function-panel" class="resource-panel" aria-label="Function form" aria-hidden="true">
+      <div class="resource-panel-header">
+        <h3 id="function-panel-title">Add function</h3>
+        <button type="button" class="close-panel-btn" data-close-panel aria-label="Close">×</button>
+      </div>
+
+      <form id="function-panel-form" action="/movement-types/<%= movementType.id %>/functions" method="post" class="resource-panel-form">
+        <label>
+          <span>Function</span>
+          <select id="function-select" name="function_id" class="input" required>
+            <option value="">Select function</option>
+            <% functionCatalog.forEach((catalogFunction) => { %>
+              <% const alreadyUsed = movementFunctions.some((assigned) => assigned.function_id === catalogFunction.id); %>
+              <option value="<%= catalogFunction.id %>" data-used="<%= alreadyUsed ? '1' : '' %>" title="<%= catalogFunction.description || '' %>"><%= catalogFunction.label %></option>
+            <% }) %>
+          </select>
+        </label>
+
+        <label>
+          <span>Sequence</span>
+          <input type="number" id="function-sequence" name="sequence" class="input" min="1" step="1" required />
+        </label>
+
+        <div class="panel-action-row">
+          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-secondary close-panel-btn-secondary" data-close-panel>Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <script>
+      // Functions panel: add a catalog function, or change the sequence of one already assigned.
+      (function () {
+        const panel = document.getElementById('function-panel');
+        const form = document.getElementById('function-panel-form');
+        const select = document.getElementById('function-select');
+        const sequence = document.getElementById('function-sequence');
+        const backdrop = document.getElementById('movement-type-panel-backdrop');
+        const basePath = '/movement-types/<%= movementType.id %>/functions';
+        const nextSequence = <%= movementFunctions.length ? Math.max(...movementFunctions.map((movementFunction) => movementFunction.sequence)) + 1 : 1 %>;
+
+        function openFunctionPanel(values) {
+          const isEdit = Boolean(values.id);
+          document.getElementById('function-panel-title').textContent = isEdit ? 'Edit function' : 'Add function';
+          form.action = isEdit ? basePath + '/' + values.id : basePath;
+          Array.from(select.options).forEach((option) => {
+            if (!option.value) return;
+            option.hidden = Boolean(option.dataset.used) && option.value !== values.functionId;
+            option.disabled = option.hidden;
+          });
+          select.value = values.functionId || '';
+          select.disabled = isEdit;
+          sequence.value = values.sequence || nextSequence;
+          panel.classList.add('open');
+          panel.setAttribute('aria-hidden', 'false');
+          backdrop.classList.remove('hidden');
+        }
+
+        function closePanel() {
+          panel.classList.remove('open');
+          panel.setAttribute('aria-hidden', 'true');
+          backdrop.classList.add('hidden');
+        }
+
+        document.getElementById('open-create-function-panel').addEventListener('click', () => openFunctionPanel({}));
+        document.querySelectorAll('.edit-function-btn').forEach((button) => {
+          button.addEventListener('click', () => openFunctionPanel(button.dataset));
+        });
+        panel.querySelectorAll('[data-close-panel]').forEach((button) => button.addEventListener('click', closePanel));
+        backdrop.addEventListener('click', closePanel);
+      })();
+    </script>
+
+    <script>
+      // Screen design panel: add a field (choosing from the catalog of that area) or edit its sequence and required flag.
+      (function () {
+        const panel = document.getElementById('screen-field-panel');
+        const form = document.getElementById('screen-field-panel-form');
+        const select = document.getElementById('screen-field-select');
+        const sequence = document.getElementById('screen-field-sequence');
+        const required = document.getElementById('screen-field-required');
+        const backdrop = document.getElementById('movement-type-panel-backdrop');
+        const basePath = '/movement-types/<%= movementType.id %>/screen-fields';
+        const nextSequence = {
+          <% screenFieldAreas.forEach((area) => { %>
+            '<%= area.code %>': <%= screen[area.code].length ? Math.max(...screen[area.code].map((field) => field.sequence)) + 1 : 1 %>,
+          <% }) %>
+        };
+
+        function syncRequiredLock() {
+          const option = select.selectedOptions[0];
+          const isOrderField = Boolean(option && option.dataset.orderField);
+          if (isOrderField) required.checked = true;
+          required.disabled = isOrderField;
+        }
+
+        function openScreenFieldPanel(values) {
+          const isEdit = Boolean(values.id);
+          document.getElementById('screen-field-panel-title').textContent = (isEdit ? 'Edit ' : 'Add ') + values.areaLabel;
+          form.action = isEdit ? basePath + '/' + values.id : basePath;
+          Array.from(select.options).forEach((option) => {
+            if (!option.value) return;
+            const otherArea = option.dataset.area !== values.area;
+            const taken = option.dataset.used && option.value !== values.screenFieldId;
+            option.hidden = otherArea || Boolean(taken);
+            option.disabled = option.hidden;
+          });
+          select.value = values.screenFieldId || '';
+          select.disabled = isEdit;
+          sequence.value = values.sequence || nextSequence[values.area] || 1;
+          required.checked = isEdit ? values.required === '1' : true;
+          syncRequiredLock();
+          panel.classList.add('open');
+          panel.setAttribute('aria-hidden', 'false');
+          backdrop.classList.remove('hidden');
+        }
+
+        function closePanel() {
+          panel.classList.remove('open');
+          panel.setAttribute('aria-hidden', 'true');
+          backdrop.classList.add('hidden');
+        }
+
+        select.addEventListener('change', syncRequiredLock);
+        // A disabled checkbox is not submitted, so re-enable it right before submitting.
+        form.addEventListener('submit', () => { required.disabled = false; });
+        document.querySelectorAll('.open-create-screen-field-panel').forEach((button) => {
+          button.addEventListener('click', () => openScreenFieldPanel(button.dataset));
+        });
+        document.querySelectorAll('.edit-screen-field-btn').forEach((button) => {
+          button.addEventListener('click', () => openScreenFieldPanel(button.dataset));
+        });
+        panel.querySelectorAll('[data-close-panel]').forEach((button) => button.addEventListener('click', closePanel));
+        backdrop.addEventListener('click', closePanel);
+      })();
+    </script>
+
+    <script>
+      (function () {
+        const backdrop = document.getElementById('movement-type-panel-backdrop');
+        const headerPanel = document.getElementById('header-panel');
+        const itemPanel = document.getElementById('item-panel');
+        const itemForm = document.getElementById('item-panel-form');
+        const itemsPath = '/movement-types/<%= movementType.id %>/items';
+        const nextPriority = '<%= nextPriority %>';
+        const fields = {
+          sourceResourceTypeId: document.getElementById('item-source-resource-type'),
+          destinationResourceTypeId: document.getElementById('item-destination-resource-type'),
+          priority: document.getElementById('item-priority')
+        };
+
+        function openPanel(panel) {
+          panel.classList.add('open');
+          panel.setAttribute('aria-hidden', 'false');
+          backdrop.classList.remove('hidden');
+        }
+
+        function closePanels() {
+          [headerPanel, itemPanel].forEach((panel) => {
+            panel.classList.remove('open');
+            panel.setAttribute('aria-hidden', 'true');
+          });
+          backdrop.classList.add('hidden');
+        }
+
+        function openItemPanel(values) {
+          const isEdit = Boolean(values.id);
+          document.getElementById('item-panel-title').textContent = isEdit ? 'Edit item' : 'Add item';
+          itemForm.action = isEdit ? itemsPath + '/' + values.id : itemsPath;
+          fields.sourceResourceTypeId.value = values.sourceResourceTypeId || '';
+          fields.destinationResourceTypeId.value = values.destinationResourceTypeId || '';
+          fields.priority.value = values.priority || nextPriority;
+          openPanel(itemPanel);
+        }
+
+        document.getElementById('open-header-panel').addEventListener('click', () => openPanel(headerPanel));
+        document.getElementById('open-create-item-panel').addEventListener('click', () => openItemPanel({}));
+        document.querySelectorAll('.edit-item-btn').forEach((button) => {
+          button.addEventListener('click', () => openItemPanel(button.dataset));
+        });
+        document.querySelectorAll('[data-close-panel]').forEach((button) => button.addEventListener('click', closePanels));
+        backdrop.addEventListener('click', closePanels);
+      })();
+    </script>
+
+    <script src="/js/table-sort.js"></script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

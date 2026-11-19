@@ -17,9 +17,9 @@
 
       <div class="topbar-content">
         <div class="user-menu">
-          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
             <span>👤</span>
-            <span><%= user.full_name %></span>
+            <span class="user-name"><%= user.full_name %></span>
             <span class="caret">▾</span>
           </button>
           <div class="user-dropdown" role="menu">
@@ -34,103 +34,332 @@
     <%- include('partials/nav') %>
 
     <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success" style="margin-top: 12px;"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error" style="margin-top: 12px;"><%= errorMessage %></div>
+      <% } %>
+
       <p class="breadcrumb" style="margin-top: 12px;"><a href="/transactions">← Transactions</a></p>
 
       <section class="panel">
-        <div class="section-header-row">
-          <h2><%= movementType.code %> <%= movementType.name %></h2>
-          <div class="header-actions current-warehouse">
-            <span class="muted-text">Warehouse:</span>
-            <strong><%= warehouse.code %> — <%= warehouse.name %></strong>
-          </div>
-        </div>
-        <dl class="order-header-grid">
-          <div><dt>From</dt><dd><%= movementType.source_resource_type_name || movementType.source_resource_type_code || '—' %></dd></div>
-          <div><dt>To</dt><dd><%= movementType.destination_resource_type_name || movementType.destination_resource_type_code || '—' %></dd></div>
-          <div><dt>Order Type</dt><dd><%= movementType.order_type_label || 'None' %></dd></div>
-        </dl>
+        <details class="panel-collapse">
+          <summary>
+            <h2><%= movementType.code %> <%= movementType.name %></h2>
+          </summary>
+          <dl class="order-header-grid">
+            <div><dt>From</dt><dd><%= movementType.source_summary %></dd></div>
+            <div><dt>To</dt><dd><%= movementType.destination_summary %></dd></div>
+            <div><dt>Order Type</dt><dd><%= movementType.order_type_label || 'None' %></dd></div>
+          </dl>
+        </details>
       </section>
 
-      <% if (orderConfig) { %>
+      <% if (!hasScreenDesign) { %>
+        <section class="panel" style="margin-top: 12px;">
+          <p class="info-box" style="margin-top: 0;">This movement type has no screen design yet. Add its selection and input fields in Movement Types.</p>
+        </section>
+      <% } else if (selectionStep) { %>
+        <%# Step 1: selection fields from the movement type's screen design, in sequence order. %>
         <section class="panel" style="margin-top: 12px;">
           <div class="section-header-row">
-            <h2><%= orderConfig.documentLabel %></h2>
+            <h2><%= orderConfig ? orderConfig.documentLabel : 'Selection' %></h2>
           </div>
           <% if (orderError) { %>
             <div class="alert alert-error"><%= orderError %></div>
           <% } %>
-          <form class="filter-bar" method="get" action="/transactions/movements/<%= movementType.id %>">
-            <label>
-              <span><%= orderConfig.documentLabel %> number — scan a barcode or pick from the list</span>
-              <input type="text" name="document" class="input movement-document-input" list="open-orders" value="<%= order ? '' : documentNumber %>" autocomplete="off" inputmode="numeric" required <%= order ? '' : 'autofocus' %> />
-              <datalist id="open-orders">
-                <% openOrders.forEach((openOrder) => { %>
-                  <option value="<%= openOrder.document_number %>"><%= openOrder.partner_name || '' %><%= openOrder.planned_date ? ' · ' + openOrder.planned_date : '' %> · <%= openOrder.status %></option>
-                <% }) %>
-              </datalist>
-            </label>
-            <button type="submit" class="btn btn-primary small-btn"><%= order ? 'Change' : 'Continue' %></button>
-            <span class="filter-count muted-text"><%= openOrders.length %> open <%= openOrders.length === 1 ? orderConfig.documentLabel.toLowerCase() : orderConfig.documentLabel.toLowerCase().replace(/y$/, 'ie') + 's' %></span>
+          <form class="filter-bar transaction-form movement-selection-form" method="get" action="/transactions/movements/<%= movementType.id %>">
+            <input type="hidden" name="selected" value="1" />
+            <% screen.selection.forEach((field, index) => { %>
+              <% if (field.order_type && orderConfig) { %>
+                <%- include('partials/combo_field', {
+                  field: { label: orderConfig.documentLabel + ' number' }, comboId: 'movement-document', name: 'document',
+                  required: true, autofocus: index === 0, value: documentNumber,
+                  invalidMessage: 'No open ' + orderConfig.documentLabel.toLowerCase() + ' with this number in this warehouse.',
+                  options: openOrders.map((openOrder) => ({
+                    value: openOrder.document_number,
+                    detail: [openOrder.partner_name, openOrder.planned_date, openOrder.status].filter(Boolean).join(' · ')
+                  }))
+                }) %>
+              <% } else { %>
+                <label>
+                  <span><%= field.label %></span>
+                  <input type="<%= field.input_type === 'number' ? 'number' : 'text' %>" name="<%= field.param %>" class="input movement-selection-input" value="<%= selectionValues[field.code] || '' %>" autocomplete="off" <%= field.is_required ? 'required' : '' %> <%= index === 0 ? 'autofocus' : '' %> />
+                </label>
+              <% } %>
+            <% }) %>
+            <button type="submit" class="btn btn-primary small-btn">Continue</button>
+            <% if (orderConfig) { %>
+              <span class="filter-count muted-text"><%= openOrders.length %> open <%= openOrders.length === 1 ? orderConfig.documentLabel.toLowerCase() : orderConfig.documentLabel.toLowerCase().replace(/y$/, 'ie') + 's' %></span>
+            <% } %>
           </form>
         </section>
-
-        <% if (order) { %>
-          <section class="panel" style="margin-top: 12px;">
-            <div class="section-header-row">
-              <h2><%= orderConfig.documentLabel %> <%= order.document_number %></h2>
-              <div class="header-actions">
-                <span class="status-badge order-status-<%= order.status.toLowerCase().replace(/\s+/g, '-') %>"><%= order.status %></span>
-              </div>
-            </div>
-            <dl class="order-header-grid">
-              <div><dt><%= orderConfig.partnerLabel %></dt><dd><%= order.partner_name ? order.partner_code + ' — ' + order.partner_name : '—' %></dd></div>
-              <div><dt><%= orderConfig.plannedDateLabel %></dt><dd><%= order.planned_date || '—' %></dd></div>
-              <div><dt><%= orderConfig.referenceLabel %></dt><dd><%= order.reference || '—' %></dd></div>
-            </dl>
-
-            <div class="table-wrapper" style="margin-top: 10px;">
-              <table class="resource-table">
-                <thead>
-                  <tr>
-                    <th>Item</th>
-                    <th>Product</th>
-                    <th>Description</th>
-                    <th>Batch</th>
-                    <th>Ordered</th>
-                    <th><%= orderConfig.processedLabel %></th>
-                    <th>Open</th>
-                    <th>UoM</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <% items.forEach((item) => { %>
-                    <% const openQuantity = Math.max(item.quantity - item.processed_quantity, 0); %>
-                    <tr class="<%= openQuantity === 0 ? 'row-done' : '' %>">
-                      <td data-label="Item"><%= item.item_number %></td>
-                      <td data-label="Product"><%= item.product_code || '—' %></td>
-                      <td data-label="Description"><%= item.product_name || '—' %></td>
-                      <td data-label="Batch"><%= item.batch || '—' %></td>
-                      <td data-label="Ordered"><%= item.quantity %></td>
-                      <td data-label="<%= orderConfig.processedLabel %>"><%= item.processed_quantity %></td>
-                      <td data-label="Open"><strong><%= Number(openQuantity.toFixed(3)) %></strong></td>
-                      <td data-label="UoM"><%= item.uom || '—' %></td>
-                    </tr>
-                  <% }) %>
-                  <% if (!items.length) { %>
-                    <tr class="empty-row"><td colspan="8" class="muted-text">This <%= orderConfig.documentLabel.toLowerCase() %> has no items.</td></tr>
-                  <% } %>
-                </tbody>
-              </table>
-            </div>
-            <p class="info-box">Posting this movement against the <%= orderConfig.documentLabel.toLowerCase() %> is not set up yet.</p>
-          </section>
-        <% } %>
       <% } else { %>
+        <%# Step 2: what was selected, then the input fields from the screen design, in sequence order. %>
+        <% const selectedSummary = screen.selection.filter((field) => !field.order_type && selectionValues[field.code]); %>
         <section class="panel" style="margin-top: 12px;">
-          <p class="info-box" style="margin-top: 0;">Posting this movement is not set up yet.</p>
+          <% if (order) { %>
+            <%# The selected order replaces the input; its details start collapsed. %>
+            <details class="transaction-group order-details">
+              <summary>
+                <h3 class="transaction-group-title"><%= orderConfig.documentLabel %> <%= order.document_number %></h3>
+                <span class="status-badge order-status-<%= order.status.toLowerCase().replace(/\s+/g, '-') %>"><%= order.status %></span>
+                <span class="muted-text order-details-partner"><%= order.partner_name || '' %></span>
+                <% selectedSummary.forEach((field) => { %>
+                  <span class="muted-text"><%= field.label %> <%= selectionValues[field.code] %></span>
+                <% }) %>
+                <a class="icon-btn order-details-change" href="/transactions/movements/<%= movementType.id %>" title="Change <%= orderConfig.documentLabel.toLowerCase() %>" aria-label="Change <%= orderConfig.documentLabel.toLowerCase() %>"><span class="change-icon" aria-hidden="true">⇄</span></a>
+              </summary>
+              <dl class="order-header-grid">
+                <div><dt><%= orderConfig.partnerLabel %></dt><dd><%= order.partner_name ? order.partner_code + ' — ' + order.partner_name : '—' %></dd></div>
+                <div><dt><%= orderConfig.plannedDateLabel %></dt><dd><%= order.planned_date || '—' %></dd></div>
+                <div><dt><%= orderConfig.referenceLabel %></dt><dd><%= order.reference || '—' %></dd></div>
+              </dl>
+
+              <div class="table-wrapper" style="margin-top: 10px;">
+                <table class="resource-table">
+                  <thead>
+                    <tr>
+                      <th>Item</th>
+                      <th>Product</th>
+                      <th>Description</th>
+                      <th>Batch</th>
+                      <th>Ordered</th>
+                      <% const stepLabel = flow && !flow.isLast ? movementType.name + ' Qty' : orderConfig.processedLabel; %>
+                      <% if (flow && flow.previous) { %>
+                        <th><%= flow.previous.name %> Qty</th>
+                      <% } %>
+                      <th><%= stepLabel %></th>
+                      <th>Open</th>
+                      <th>UoM</th>
+                      <% if (orderConfig.code === 'GI') { %>
+                        <th>Space</th>
+                      <% } %>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <% items.forEach((item) => { %>
+                      <% const openQuantity = openQuantityOf(item); %>
+                      <tr class="<%= openQuantity === 0 ? 'row-done' : '' %>">
+                        <td data-label="Item"><%= item.item_number %></td>
+                        <td data-label="Product"><%= item.product_code || '—' %></td>
+                        <td data-label="Description"><%= item.product_name || '—' %></td>
+                        <td data-label="Batch"><%= item.batch || '—' %></td>
+                        <td data-label="Ordered"><%= item.quantity %></td>
+                        <% if (flow && flow.previous) { %>
+                          <td data-label="<%= flow.previous.name %> Qty"><%= item.step_limit %></td>
+                        <% } %>
+                        <td data-label="<%= stepLabel %>"><%= item.processed_quantity %></td>
+                        <td data-label="Open"><strong><%= openQuantity %></strong></td>
+                        <td data-label="UoM"><%= item.uom || '—' %></td>
+                        <% if (orderConfig.code === 'GI') { %>
+                          <% const space = itemSpaces[item.id]; %>
+                          <td data-label="Space"><%= space ? space.code + ' (' + space.quantity + (space.uom ? ' ' + space.uom : '') + ')' : '—' %></td>
+                        <% } %>
+                      </tr>
+                    <% }) %>
+                    <% if (!items.length) { %>
+                      <tr class="empty-row"><td colspan="10" class="muted-text">This <%= orderConfig.documentLabel.toLowerCase() %> has no items.</td></tr>
+                    <% } %>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          <% } else if (screen.selection.length) { %>
+            <div class="section-header-row movement-selection-summary">
+              <h3 class="transaction-group-title">
+                <%= selectedSummary.length ? selectedSummary.map((field) => field.label + ' ' + selectionValues[field.code]).join(' · ') : 'No selection' %>
+              </h3>
+              <a class="icon-btn" href="/transactions/movements/<%= movementType.id %>" title="Change selection" aria-label="Change selection"><span class="change-icon" aria-hidden="true">⇄</span></a>
+            </div>
+          <% } %>
+
+          <% if (!screen.input.length) { %>
+            <p class="info-box">This movement type has no input fields yet. Add them to its screen design in Movement Types.</p>
+          <% } else if (order && !openProducts.length && flow && flow.previous && items.some((item) => item.processed_quantity < item.quantity)) { %>
+            <p class="info-box">Nothing on this <%= orderConfig.documentLabel.toLowerCase() %> is ready for <%= movementType.name %> yet. Post <%= flow.previous.name %> first.</p>
+          <% } else if (order && !openProducts.length) { %>
+            <p class="info-box">Every item on this <%= orderConfig.documentLabel.toLowerCase() %> <%= flow && !flow.isLast ? 'has been through ' + movementType.name : 'is fully ' + orderConfig.processedLabel.replace(/ Qty$/, '').toLowerCase() %>.</p>
+          <% } else { %>
+            <%# Movements without a Goods Receipt / Goods Issue selection field post without an order. %>
+            <% const canPost = (Boolean(order) || !orderConfig) && postable; %>
+            <% if (!postable) { %>
+              <p class="info-box">Add Product and Quantity input fields to this movement type's screen design to post against it.</p>
+            <% } %>
+            <form class="filter-bar transaction-form movement-post-form" method="post" action="/transactions/movements/<%= movementType.id %>/post">
+              <% if (order) { %>
+                <input type="hidden" name="document" value="<%= order.document_number %>" />
+              <% } %>
+              <% screen.selection.filter((field) => !field.order_type && !screen.input.some((input) => input.param === field.param)).forEach((field) => { %>
+                <input type="hidden" name="<%= field.param %>" value="<%= selectionValues[field.code] || '' %>" />
+              <% }) %>
+              <% screen.input.forEach((field, index) => { %>
+                <% const autofocus = index === 0; %>
+                <%# A value already chosen as a selection field (e.g. Batch) is shown read-only. %>
+                <% const selectedField = screen.selection.find((selection) => !selection.order_type && selection.param === field.param); %>
+                <% const preset = selectedField ? selectionValues[selectedField.code] || '' : ''; %>
+                <% if (field.code === 'PRODUCT') { %>
+                  <%- include('partials/combo_field', {
+                    field, comboId: 'movement-product', name: 'product', required: true, autofocus,
+                    invalidMessage: 'This product cannot be moved here.',
+                    options: productOptions.map((product) => ({ value: product.code, detail: product.name + (product.open !== null ? ' · open ' + product.open + ' ' + product.uom : '') })),
+                    emptyNote: movementOptions.fromStock ? 'No stock of the open products in the source spaces.' : ''
+                  }) %>
+                <% } else if (field.code === 'QUANTITY') { %>
+                  <label>
+                    <span><%= field.label %></span>
+                    <input type="number" id="movement-quantity" name="quantity" class="input" min="0.001" step="any" inputmode="decimal" required <%= autofocus ? 'autofocus' : '' %> />
+                    <span class="muted-text" id="movement-quantity-hint"></span>
+                  </label>
+                <% } else if (field.code === 'SOURCE_RESOURCE') { %>
+                  <%- include('partials/combo_field', {
+                    field, comboId: 'movement-source', name: field.param, required: field.is_required, autofocus,
+                    invalidMessage: 'This is not a source space for this movement.',
+                    options: sourceSpaces.map((space) => ({ value: space.code, detail: (space.name !== space.code ? space.name + ' · ' : '') + (space.resource_type_name || '') })),
+                    emptyNote: movementOptions.fromStock ? 'No stock in this movement type\'s source spaces.' : 'No spaces of this movement type\'s source space types in this warehouse.'
+                  }) %>
+                <% } else if (field.code === 'DEST_RESOURCE') { %>
+                  <%- include('partials/combo_field', {
+                    field, comboId: 'movement-destination', name: field.param, required: field.is_required, autofocus,
+                    invalidMessage: 'This is not a destination space for this movement.',
+                    options: destinationResources.map((space) => ({ value: space.code, detail: (space.name !== space.code ? space.name + ' · ' : '') + (space.resource_type_name || '') })),
+                    emptyNote: 'No spaces of this movement type\'s destination space types in this warehouse.'
+                  }) %>
+                <% } else if (field.code === 'BATCH' && !preset) { %>
+                  <%- include('partials/combo_field', {
+                    field, comboId: 'movement-batch', name: field.param, required: field.is_required, autofocus,
+                    invalidMessage: 'This batch is not available for this movement.',
+                    options: batchOptions.map((batch) => ({ value: batch, detail: '' })),
+                    emptyNote: ''
+                  }) %>
+                <% } else { %>
+                  <label>
+                    <span><%= field.label %></span>
+                    <input type="<%= field.input_type === 'number' ? 'number' : 'text' %>" name="<%= field.param %>" class="input" value="<%= preset %>" autocomplete="off" <%= preset ? 'readonly' : '' %> <%= field.is_required ? 'required' : '' %> <%= autofocus ? 'autofocus' : '' %> />
+                  </label>
+                <% } %>
+              <% }) %>
+              <button type="submit" class="btn btn-primary small-btn" <%= canPost ? '' : 'disabled' %>>Post</button>
+            </form>
+          <% } %>
         </section>
       <% } %>
     </main>
+
+    <script src="/js/combo-field.js"></script>
+
+    <% if (!order) { %>
+      <script>
+        // Picking (or fully typing/scanning) an open order number moves on: to the next empty
+        // selection field when the screen design has one, otherwise straight to the next screen.
+        // Runs after combo-field.js has set up the order field.
+        (function () {
+          const combo = document.getElementById('movement-document');
+          if (!combo || !combo.combo) return;
+          const documentInput = combo.combo.input;
+          const openNumbers = Array.from(combo.querySelectorAll('[data-value]')).map((option) => option.dataset.value.toUpperCase());
+          const selectionInputs = Array.from(documentInput.form.querySelectorAll('.movement-selection-input'));
+
+          combo.combo.onChange((value) => {
+            if (!value || !openNumbers.includes(value)) return;
+            const nextEmpty = selectionInputs.find((input) => input.required && !input.value.trim());
+            if (nextEmpty) {
+              nextEmpty.focus();
+            } else {
+              documentInput.form.submit();
+            }
+          });
+        })();
+      </script>
+    <% } %>
+
+    <% if (order && postable && openProducts.length || (!selectionStep && !orderConfig && screen.input.length)) { %>
+      <script>
+        // Input values depend on each other and on the movement type's source space type:
+        // - stock-based movements (goods issue / no order): Product, Source Space and Batch only
+        //   offer combinations held in the source spaces, each narrowed by the others' values;
+        // - goods receipts: Product comes from the order and Batch from the chosen product's lines.
+        // Quantity is capped by what is open on the order and, for stock-based movements, in stock.
+        // The server checks all of this again when posting.
+        (function () {
+          const data = <%- JSON.stringify(movementOptions).replace(/</g, '\\u003c') %>;
+          const products = <%- JSON.stringify(productOptions).replace(/</g, '\\u003c') %>;
+          const spaces = <%- JSON.stringify(sourceSpaces.map((space) => ({ code: space.code, name: space.name, type: space.resource_type_name || '' }))).replace(/</g, '\\u003c') %>;
+          const comboOf = (id) => { const element = document.getElementById(id); return element ? element.combo : null; };
+          const productCombo = comboOf('movement-product');
+          const sourceCombo = comboOf('movement-source');
+          const batchCombo = comboOf('movement-batch');
+          const quantityInput = document.getElementById('movement-quantity');
+          const quantityHint = document.getElementById('movement-quantity-hint');
+          const presetBatch = <%- JSON.stringify((screen.selection.find((field) => field.code === 'BATCH') && selectionValues.BATCH) || '') %>;
+          const round = (value) => Number(value.toFixed(3));
+          const unique = (values) => [...new Set(values)];
+
+          const current = () => ({
+            product: productCombo ? productCombo.value() : '',
+            source: sourceCombo ? sourceCombo.value() : '',
+            batch: batchCombo ? batchCombo.value() : presetBatch
+          });
+          const productByCode = (code) => products.find((product) => product.code.toUpperCase() === code);
+
+          // Stock rows matching the current values, ignoring the field being refreshed.
+          function stockRows(values, ignore) {
+            return data.stock.filter((row) =>
+              (ignore === 'product' || !values.product || row.product.toUpperCase() === values.product) &&
+              (ignore === 'source' || !values.source || row.space.toUpperCase() === values.source) &&
+              (ignore === 'batch' || !values.batch || String(row.batch).toUpperCase() === values.batch));
+          }
+
+          function refresh() {
+            const values = current();
+            const product = productByCode(values.product);
+
+            if (data.fromStock) {
+              if (productCombo) {
+                const codes = unique(stockRows(values, 'product').map((row) => row.product));
+                productCombo.setOptions(products.filter((option) => codes.includes(option.code)).map((option) => {
+                  const held = round(stockRows({ ...values, product: option.code.toUpperCase() }).reduce((sum, row) => sum + row.quantity, 0));
+                  return { value: option.code, detail: option.name + ' · in stock ' + held + ' ' + option.uom + (option.open !== null ? ' · open ' + option.open : '') };
+                }));
+              }
+              if (sourceCombo) {
+                const rows = stockRows(values, 'source');
+                sourceCombo.setOptions(spaces.filter((space) => rows.some((row) => row.space === space.code)).map((space) => {
+                  const held = values.product ? round(rows.filter((row) => row.space === space.code).reduce((sum, row) => sum + row.quantity, 0)) : null;
+                  return { value: space.code, detail: (space.name !== space.code ? space.name + ' · ' : '') + (held !== null ? held + ' ' + (product ? product.uom : '') : space.type) };
+                }));
+              }
+              if (batchCombo) {
+                batchCombo.setOptions(unique(stockRows(values, 'batch').map((row) => String(row.batch).toUpperCase()).filter(Boolean)).sort().map((batch) => ({ value: batch, detail: '' })));
+              }
+            } else if (batchCombo) {
+              const lines = data.orderLines.filter((line) => !values.product || line.product.toUpperCase() === values.product);
+              batchCombo.setOptions(unique(lines.map((line) => line.batch).filter(Boolean)).sort().map((batch) => ({ value: batch, detail: '' })));
+            }
+
+            // Quantity: open on the order and, for stock-based movements, held in the matching source stock.
+            if (!quantityInput) return;
+            const limits = [];
+            if (product && product.open !== null) limits.push({ value: product.open, label: 'open ' + product.open });
+            if (data.fromStock && values.product) {
+              const held = round(stockRows(values).reduce((sum, row) => sum + row.quantity, 0));
+              limits.push({ value: held, label: 'in stock ' + held + (values.source ? ' in ' + values.source : '') });
+            }
+            if (limits.length) {
+              quantityInput.max = Math.min(...limits.map((limit) => limit.value));
+              quantityHint.textContent = 'Max ' + quantityInput.max + ' ' + (product ? product.uom : '') + ' (' + limits.map((limit) => limit.label).join(', ') + ')';
+            } else {
+              quantityInput.removeAttribute('max');
+              quantityHint.textContent = '';
+            }
+          }
+
+          [productCombo, sourceCombo, batchCombo].filter(Boolean).forEach((combo) => combo.onChange(refresh));
+          refresh();
+        })();
+      </script>
+    <% } %>
 
     <script>
       (function () {
@@ -148,54 +377,6 @@
       })();
     </script>
 
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        const menuItems = document.querySelectorAll('.menu-item');
-
-        function closeAllMenus() {
-          menuItems.forEach((item) => {
-            item.classList.remove('open');
-            const submenu = item.querySelector('.menu-submenu');
-            if (submenu) submenu.style.display = 'none';
-          });
-        }
-
-        menuItems.forEach((item) => {
-          const trigger = item.querySelector('.menu-trigger');
-          const submenu = item.querySelector('.menu-submenu');
-
-          if (!trigger || !submenu) return;
-
-          trigger.addEventListener('click', (event) => {
-            const href = trigger.getAttribute('href');
-
-            if (href === '#') {
-              event.preventDefault();
-              const shouldOpen = !item.classList.contains('open');
-              closeAllMenus();
-
-              if (shouldOpen) {
-                item.classList.add('open');
-                submenu.style.display = 'block';
-              }
-            }
-          });
-
-          item.addEventListener('mouseleave', () => {
-            if (!item.matches(':focus-within')) {
-              item.classList.remove('open');
-              submenu.style.display = 'none';
-            }
-          });
-        });
-
-        document.addEventListener('click', (event) => {
-          if (!event.target.closest('.menu-item')) {
-            closeAllMenus();
-          }
-        });
-      });
-    </script>
     <script src="/js/user-menu.js"></script>
   </body>
 </html>

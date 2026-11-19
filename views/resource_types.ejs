@@ -17,9 +17,9 @@
 
       <div class="topbar-content">
         <div class="user-menu">
-          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
             <span>👤</span>
-            <span><%= user.full_name %></span>
+            <span class="user-name"><%= user.full_name %></span>
             <span class="caret">▾</span>
           </button>
           <div class="user-dropdown" role="menu">
@@ -43,9 +43,9 @@
 
       <section class="panel" style="margin-top: 12px;">
         <div class="section-header-row">
-          <h2>Resource type</h2>
+          <h2>Space type</h2>
           <div class="header-actions">
-            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search resource types..." aria-label="Search resource types" />
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search space types..." aria-label="Search space types" />
             <button type="button" class="btn btn-primary small-btn" id="open-create-resource-type-panel">Create</button>
           </div>
         </div>
@@ -55,7 +55,7 @@
               <tr>
                 <th>Name</th>
                 <th>Code</th>
-                <th>Resource Category</th>
+                <th>Space Category</th>
                 <th>Warehouse</th>
                 <th>Pricing Priority</th>
                 <th>Description</th>
@@ -68,7 +68,7 @@
                 <tr>
                   <td data-label="Name"><%= resourceType.name %></td>
                   <td data-label="Code"><%= resourceType.code %></td>
-                  <td data-label="Resource Category"><%= resourceType.resource_category_name || resourceType.resource_category_code || '—' %></td>
+                  <td data-label="Space Category"><%= resourceType.resource_category_name || resourceType.resource_category_code || '—' %></td>
                   <td data-label="Warehouse"><%= resourceType.warehouse_name || resourceType.warehouse_code || '—' %></td>
                   <td data-label="Pricing Priority"><%= resourceType.pricing_priority %></td>
                   <td data-label="Description"><%= resourceType.description || '—' %></td>
@@ -79,10 +79,10 @@
                   </td>
                   <td data-label="Actions">
                     <div class="table-action-buttons icon-only-actions">
-                      <button type="button" class="icon-btn edit-resource-btn" data-id="<%= resourceType.id %>" data-code="<%= resourceType.code %>" data-name="<%= resourceType.name %>" data-description="<%= resourceType.description || '' %>" data-priority="<%= resourceType.pricing_priority %>" data-warehouse-id="<%= resourceType.warehouse_id || '' %>" data-resource-category-id="<%= resourceType.resource_category_id %>" title="Edit" aria-label="Edit resource type">
+                      <button type="button" class="icon-btn edit-resource-btn" data-id="<%= resourceType.id %>" data-code="<%= resourceType.code %>" data-name="<%= resourceType.name %>" data-description="<%= resourceType.description || '' %>" data-priority="<%= resourceType.pricing_priority %>" data-warehouse-id="<%= resourceType.warehouse_id || '' %>" data-resource-category-id="<%= resourceType.resource_category_id %>" title="Edit" aria-label="Edit space type">
                         ✏️
                       </button>
-                      <button type="submit" form="delete-resource-type-form-<%= resourceType.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this resource type?');" title="Delete" aria-label="Delete resource type">
+                      <button type="submit" form="delete-resource-type-form-<%= resourceType.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this space type?');" title="Delete" aria-label="Delete space type">
                         🗑️
                       </button>
                       <form id="delete-resource-type-form-<%= resourceType.id %>" action="/resource-types/<%= resourceType.id %>/delete" method="post" style="display:none;"></form>
@@ -97,9 +97,9 @@
     </main>
 
     <div id="resource-panel-backdrop" class="resource-panel-backdrop hidden"></div>
-    <aside id="resource-panel" class="resource-panel" aria-label="Resource type form" aria-hidden="true">
+    <aside id="resource-panel" class="resource-panel" aria-label="Space type form" aria-hidden="true">
       <div class="resource-panel-header">
-        <h3 id="resource-panel-title">Create resource type</h3>
+        <h3 id="resource-panel-title">Create space type</h3>
         <button type="button" class="close-panel-btn" id="close-resource-panel" aria-label="Close">×</button>
       </div>
 
@@ -129,9 +129,9 @@
         </label>
 
         <label>
-          <span>Resource category</span>
+          <span>Space category</span>
           <select name="resource_category_id" id="resource-category-id" class="input" required>
-            <option value="">Select resource category</option>
+            <option value="">Select space category</option>
             <% if (resourceCategories && resourceCategories.length) { %>
               <% resourceCategories.forEach((resourceCategory) => { %>
                 <option value="<%= resourceCategory.id %>"><%= resourceCategory.name %> (<%= resourceCategory.code %>)</option>
@@ -172,7 +172,7 @@
 
       function openResourcePanel({ mode, code = '', name = '', description = '', priority = '0', warehouseIdValue = '', resourceCategoryIdValue = '' }) {
         resourceMode.value = mode;
-        resourcePanelTitle.textContent = mode === 'edit' ? 'Edit resource type' : 'Create resource type';
+        resourcePanelTitle.textContent = mode === 'edit' ? 'Edit space type' : 'Create space type';
         resourceCode.value = code;
         resourceName.value = name;
         resourceDescription.value = description;
@@ -243,54 +243,6 @@
       })();
     </script>
 
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        const menuItems = document.querySelectorAll('.menu-item');
-
-        function closeAllMenus() {
-          menuItems.forEach((item) => {
-            item.classList.remove('open');
-            const submenu = item.querySelector('.menu-submenu');
-            if (submenu) submenu.style.display = 'none';
-          });
-        }
-
-        menuItems.forEach((item) => {
-          const trigger = item.querySelector('.menu-trigger');
-          const submenu = item.querySelector('.menu-submenu');
-
-          if (!trigger || !submenu) return;
-
-          trigger.addEventListener('click', (event) => {
-            const href = trigger.getAttribute('href');
-
-            if (href === '#') {
-              event.preventDefault();
-              const shouldOpen = !item.classList.contains('open');
-              closeAllMenus();
-
-              if (shouldOpen) {
-                item.classList.add('open');
-                submenu.style.display = 'block';
-              }
-            }
-          });
-
-          item.addEventListener('mouseleave', () => {
-            if (!item.matches(':focus-within')) {
-              item.classList.remove('open');
-              submenu.style.display = 'none';
-            }
-          });
-        });
-
-        document.addEventListener('click', (event) => {
-          if (!event.target.closest('.menu-item')) {
-            closeAllMenus();
-          }
-        });
-      });
-    </script>
     <script src="/js/user-menu.js"></script>
   </body>
 </html>

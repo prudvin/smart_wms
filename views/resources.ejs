@@ -17,9 +17,9 @@
 
       <div class="topbar-content">
         <div class="user-menu">
-          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
             <span>👤</span>
-            <span><%= user.full_name %></span>
+            <span class="user-name"><%= user.full_name %></span>
             <span class="caret">▾</span>
           </button>
           <div class="user-dropdown" role="menu">
@@ -43,34 +43,61 @@
 
       <section class="panel" style="margin-top: 12px;">
         <div class="section-header-row">
-          <h2>Resource</h2>
+          <h2>Space</h2>
           <div class="header-actions">
-            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search resources..." aria-label="Search resources" />
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search spaces..." aria-label="Search spaces" />
+            <button type="button" class="btn btn-secondary small-btn" id="print-space-labels" title="Print labels for the spaces shown">Print labels</button>
             <button type="button" class="btn btn-primary small-btn" id="open-create-resource-panel">Create</button>
           </div>
         </div>
         <div class="table-wrapper">
-          <table class="resource-table">
+          <%
+            // Column filters: free text for Name, Code and Description; a list of the values present for the rest.
+            const columns = [
+              { label: 'Name', value: (resource) => resource.name },
+              { label: 'Code', value: (resource) => resource.code },
+              { label: 'Warehouse', value: (resource) => resource.warehouse_name || resource.warehouse_code || '—', list: true },
+              { label: 'Space Category', value: (resource) => resource.resource_category_name || resource.resource_category_code || '—', list: true },
+              { label: 'Space Type', value: (resource) => resource.resource_type_name || resource.resource_type_code || '—', list: true },
+              { label: 'Description', value: (resource) => resource.description || '—' },
+              { label: 'Status', value: (resource) => (resource.is_active ? 'Active' : 'Inactive'), list: true }
+            ];
+            const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+          %>
+          <table class="resource-table" data-sortable>
             <thead>
               <tr>
-                <th>Name</th>
-                <th>Code</th>
-                <th>Warehouse</th>
-                <th>Resource Category</th>
-                <th>Resource Type</th>
-                <th>Description</th>
-                <th>Status</th>
+                <% columns.forEach((column) => { %>
+                  <th data-sort="text"><%= column.label %></th>
+                <% }) %>
                 <th>Actions</th>
+              </tr>
+              <tr class="column-filter-row">
+                <% columns.forEach((column, index) => { %>
+                  <th>
+                    <% if (column.list) { %>
+                      <select class="input column-filter" data-column="<%= index %>" data-exact aria-label="Filter by <%= column.label.toLowerCase() %>">
+                        <option value="">All</option>
+                        <% [...new Set(resources.map(column.value))].sort(collator.compare).forEach((value) => { %>
+                          <option value="<%= value %>"><%= value %></option>
+                        <% }) %>
+                      </select>
+                    <% } else { %>
+                      <input type="search" class="input column-filter" data-column="<%= index %>" placeholder="Filter" aria-label="Filter by <%= column.label.toLowerCase() %>" />
+                    <% } %>
+                  </th>
+                <% }) %>
+                <th><button type="button" class="filter-clear column-filter-clear" id="clear-column-filters">Clear</button></th>
               </tr>
             </thead>
             <tbody>
               <% resources.forEach((resource) => { %>
-                <tr>
+                <tr data-id="<%= resource.id %>">
                   <td data-label="Name"><%= resource.name %></td>
                   <td data-label="Code"><%= resource.code %></td>
                   <td data-label="Warehouse"><%= resource.warehouse_name || resource.warehouse_code || '—' %></td>
-                  <td data-label="Resource Category"><%= resource.resource_category_name || resource.resource_category_code || '—' %></td>
-                  <td data-label="Resource Type"><%= resource.resource_type_name || resource.resource_type_code || '—' %></td>
+                  <td data-label="Space Category"><%= resource.resource_category_name || resource.resource_category_code || '—' %></td>
+                  <td data-label="Space Type"><%= resource.resource_type_name || resource.resource_type_code || '—' %></td>
                   <td data-label="Description"><%= resource.description || '—' %></td>
                   <td data-label="Status">
                     <span class="status-badge <%= resource.is_active ? 'active' : 'inactive' %>">
@@ -79,10 +106,11 @@
                   </td>
                   <td data-label="Actions">
                     <div class="table-action-buttons icon-only-actions">
-                      <button type="button" class="icon-btn edit-resource-btn" data-id="<%= resource.id %>" data-code="<%= resource.code %>" data-name="<%= resource.name %>" data-description="<%= resource.description || '' %>" data-warehouse-id="<%= resource.warehouse_id %>" data-resource-category-id="<%= resource.resource_category_id %>" data-resource-type-id="<%= resource.resource_type_id %>" title="Edit" aria-label="Edit resource">
+                      <a class="icon-btn" href="/resources/labels?ids=<%= resource.id %>" target="_blank" rel="noopener" title="Print label" aria-label="Print label for <%= resource.code %>">🏷️</a>
+                      <button type="button" class="icon-btn edit-resource-btn" data-id="<%= resource.id %>" data-code="<%= resource.code %>" data-name="<%= resource.name %>" data-description="<%= resource.description || '' %>" data-warehouse-id="<%= resource.warehouse_id %>" data-resource-category-id="<%= resource.resource_category_id %>" data-resource-type-id="<%= resource.resource_type_id %>" title="Edit" aria-label="Edit space">
                         ✏️
                       </button>
-                      <button type="submit" form="delete-resource-form-<%= resource.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this resource?');" title="Delete" aria-label="Delete resource">
+                      <button type="submit" form="delete-resource-form-<%= resource.id %>" class="icon-btn danger-icon-btn" onclick="return confirm('Delete this space? Its cycle counts will be deleted too.');" title="Delete" aria-label="Delete space">
                         🗑️
                       </button>
                       <form id="delete-resource-form-<%= resource.id %>" action="/resources/<%= resource.id %>/delete" method="post" style="display:none;"></form>
@@ -97,9 +125,9 @@
     </main>
 
     <div id="resource-panel-backdrop" class="resource-panel-backdrop hidden"></div>
-    <aside id="resource-panel" class="resource-panel" aria-label="Resource form" aria-hidden="true">
+    <aside id="resource-panel" class="resource-panel" aria-label="Space form" aria-hidden="true">
       <div class="resource-panel-header">
-        <h3 id="resource-panel-title">Create resource</h3>
+        <h3 id="resource-panel-title">Create space</h3>
         <button type="button" class="close-panel-btn" id="close-resource-panel" aria-label="Close">×</button>
       </div>
 
@@ -108,12 +136,12 @@
 
         <label>
           <span>Code</span>
-          <input type="text" id="resource-code" name="code" class="input" placeholder="BIN-001" required />
+          <input type="text" id="resource-code" name="code" class="input" required />
         </label>
 
         <label>
           <span>Name</span>
-          <input type="text" id="resource-name" name="name" class="input" placeholder="Bin 01" required />
+          <input type="text" id="resource-name" name="name" class="input" required />
         </label>
 
         <label>
@@ -129,9 +157,9 @@
         </label>
 
         <label>
-          <span>Resource category</span>
+          <span>Space category</span>
           <select name="resource_category_id" id="resource-category-id" class="input" required>
-            <option value="">Select resource category</option>
+            <option value="">Select space category</option>
             <% if (resourceCategories && resourceCategories.length) { %>
               <% resourceCategories.forEach((resourceCategory) => { %>
                 <option value="<%= resourceCategory.id %>" data-warehouse-id="<%= resourceCategory.warehouse_id %>"><%= resourceCategory.name %> (<%= resourceCategory.code %>)</option>
@@ -141,9 +169,9 @@
         </label>
 
         <label>
-          <span>Resource type</span>
+          <span>Space type</span>
           <select name="resource_type_id" id="resource-type-id" class="input" required>
-            <option value="">Select resource type</option>
+            <option value="">Select space type</option>
             <% if (resourceTypes && resourceTypes.length) { %>
               <% resourceTypes.forEach((resourceType) => { %>
                 <option value="<%= resourceType.id %>" data-warehouse-id="<%= resourceType.warehouse_id %>" data-resource-category-id="<%= resourceType.resource_category_id %>"><%= resourceType.name %> (<%= resourceType.code %>)</option>
@@ -154,7 +182,7 @@
 
         <label>
           <span>Description</span>
-          <input type="text" id="resource-description" name="description" class="input" placeholder="Primary storage bin in the receiving area" />
+          <input type="text" id="resource-description" name="description" class="input" />
         </label>
 
         <div class="panel-action-row">
@@ -212,7 +240,7 @@
 
       function openResourcePanel({ mode, code = '', name = '', description = '', warehouseIdValue = '', resourceCategoryIdValue = '', resourceTypeIdValue = '' }) {
         resourceMode.value = mode;
-        resourcePanelTitle.textContent = mode === 'edit' ? 'Edit resource' : 'Create resource';
+        resourcePanelTitle.textContent = mode === 'edit' ? 'Edit space' : 'Create space';
         resourceCode.value = code;
         resourceName.value = name;
         resourceDescription.value = description;
@@ -279,68 +307,49 @@
 
     <script>
       (function () {
+        // The search box matches anywhere in a row; each column filter matches its own column
+        // (lists exactly, text boxes by "contains"). A row shows when everything matches.
         const searchInput = document.getElementById('table-search-input');
         const tableBody = document.querySelector('.resource-table tbody');
+        const filters = Array.from(document.querySelectorAll('.column-filter'));
         if (!searchInput || !tableBody) return;
 
-        searchInput.addEventListener('input', () => {
+        function applyFilters() {
           const query = searchInput.value.trim().toLowerCase();
+          const active = filters
+            .map((filter) => ({ column: Number(filter.dataset.column), exact: 'exact' in filter.dataset, value: filter.value.trim().toLowerCase() }))
+            .filter((filter) => filter.value);
           Array.from(tableBody.rows).forEach((row) => {
-            const text = row.textContent.toLowerCase();
-            row.style.display = text.includes(query) ? '' : 'none';
+            const matchesSearch = !query || row.textContent.toLowerCase().includes(query);
+            const matchesColumns = active.every((filter) => {
+              const cell = row.cells[filter.column].textContent.trim().toLowerCase();
+              return filter.exact ? cell === filter.value : cell.includes(filter.value);
+            });
+            row.style.display = matchesSearch && matchesColumns ? '' : 'none';
           });
+        }
+
+        searchInput.addEventListener('input', applyFilters);
+        filters.forEach((filter) => filter.addEventListener(filter.tagName === 'SELECT' ? 'change' : 'input', applyFilters));
+        document.getElementById('clear-column-filters').addEventListener('click', () => {
+          filters.forEach((filter) => { filter.value = ''; });
+          applyFilters();
+        });
+
+        // Print labels: one for every space the search and filters currently show, in table order.
+        document.getElementById('print-space-labels').addEventListener('click', () => {
+          const ids = Array.from(tableBody.rows).filter((row) => row.dataset.id && row.style.display !== 'none').map((row) => row.dataset.id);
+          if (!ids.length) {
+            alert('No spaces are shown to print labels for.');
+            return;
+          }
+          if (ids.length > 50 && !confirm(`Print ${ids.length} space labels? Use the filters to print fewer.`)) return;
+          window.open('/resources/labels?ids=' + ids.join(','), '_blank', 'noopener');
         });
       })();
     </script>
 
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        const menuItems = document.querySelectorAll('.menu-item');
-
-        function closeAllMenus() {
-          menuItems.forEach((item) => {
-            item.classList.remove('open');
-            const submenu = item.querySelector('.menu-submenu');
-            if (submenu) submenu.style.display = 'none';
-          });
-        }
-
-        menuItems.forEach((item) => {
-          const trigger = item.querySelector('.menu-trigger');
-          const submenu = item.querySelector('.menu-submenu');
-
-          if (!trigger || !submenu) return;
-
-          trigger.addEventListener('click', (event) => {
-            const href = trigger.getAttribute('href');
-
-            if (href === '#') {
-              event.preventDefault();
-              const shouldOpen = !item.classList.contains('open');
-              closeAllMenus();
-
-              if (shouldOpen) {
-                item.classList.add('open');
-                submenu.style.display = 'block';
-              }
-            }
-          });
-
-          item.addEventListener('mouseleave', () => {
-            if (!item.matches(':focus-within')) {
-              item.classList.remove('open');
-              submenu.style.display = 'none';
-            }
-          });
-        });
-
-        document.addEventListener('click', (event) => {
-          if (!event.target.closest('.menu-item')) {
-            closeAllMenus();
-          }
-        });
-      });
-    </script>
+    <script src="/js/table-sort.js"></script>
     <script src="/js/user-menu.js"></script>
   </body>
 </html>

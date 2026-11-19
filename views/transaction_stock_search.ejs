@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
+            <span>👤</span>
+            <span class="user-name"><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <p class="breadcrumb" style="margin-top: 12px;"><a href="/transactions">← Transactions</a></p>
+
+      <section class="panel">
+        <div class="section-header-row">
+          <h2><%= search.title %></h2>
+          <div class="header-actions current-warehouse">
+            <strong><%= warehouse.code %> — <%= warehouse.name %></strong>
+          </div>
+        </div>
+        <% if (errorMessage) { %>
+          <div class="alert alert-error"><%= errorMessage %></div>
+        <% } %>
+        <form class="filter-bar transaction-form" id="stock-search-form" method="get" action="/transactions/stock/<%= by %>">
+          <%- include('partials/combo_field', {
+            field: { label: search.field }, comboId: 'stock-search', name: search.param, required: true, autofocus: true,
+            value: code, invalidMessage: 'No ' + search.field.toLowerCase() + ' with this code.', options
+          }) %>
+          <button type="submit" class="btn btn-primary small-btn">Search</button>
+        </form>
+      </section>
+
+      <% if (found) { %>
+        <section class="panel" style="margin-top: 12px;">
+          <div class="section-header-row">
+            <h2><%= found.code %><% if (found.name && found.name !== found.code) { %> — <%= found.name %><% } %></h2>
+            <div class="header-actions">
+              <% totals.forEach((total) => { %>
+                <strong>Total <%= total.quantity %> <%= total.uom %></strong>
+              <% }) %>
+            </div>
+          </div>
+          <% if (by === 'space' && found.types) { %>
+            <p class="muted-text"><%= found.types %></p>
+          <% } %>
+          <div class="table-wrapper">
+            <table class="resource-table" data-sortable>
+              <thead>
+                <tr>
+                  <% if (by === 'product') { %>
+                    <th data-sort="text">Space</th>
+                    <th data-sort="text">Space Type</th>
+                  <% } else { %>
+                    <th data-sort="text">Product</th>
+                    <th data-sort="text">Description</th>
+                  <% } %>
+                  <th data-sort="text">Batch</th>
+                  <th data-sort="number">Quantity</th>
+                  <th data-sort="text">UoM</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% rows.forEach((row) => { %>
+                  <tr>
+                    <% if (by === 'product') { %>
+                      <td data-label="Space"><a href="/transactions/stock/space?space=<%= encodeURIComponent(row.space_code) %>"><strong><%= row.space_code %></strong></a></td>
+                      <td data-label="Space Type"><%= row.space_type_name || '—' %></td>
+                    <% } else { %>
+                      <td data-label="Product"><a href="/transactions/stock/product?product=<%= encodeURIComponent(row.product_code) %>"><strong><%= row.product_code %></strong></a></td>
+                      <td data-label="Description"><%= row.product_name %></td>
+                    <% } %>
+                    <td data-label="Batch"><%= row.batch || '—' %></td>
+                    <td data-label="Quantity"><%= row.quantity %></td>
+                    <td data-label="UoM"><%= row.uom || '—' %></td>
+                  </tr>
+                <% }) %>
+                <% if (!rows.length) { %>
+                  <tr class="empty-row"><td colspan="5" class="muted-text"><%= by === 'product' ? 'This product is not in stock in any space of this warehouse.' : 'This space is empty.' %></td></tr>
+                <% } %>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      <% } %>
+    </main>
+
+    <script src="/js/combo-field.js"></script>
+    <script>
+      // Picking an entry from the list searches straight away; a scan searches on Enter.
+      (function () {
+        const form = document.getElementById('stock-search-form');
+        const list = document.getElementById('stock-search-list');
+        list.addEventListener('click', (event) => {
+          if (event.target.closest('[data-value]')) form.requestSubmit();
+        });
+      })();
+    </script>
+    <script src="/js/table-sort.js"></script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

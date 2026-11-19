@@ -17,9 +17,9 @@
 
       <div class="topbar-content">
         <div class="user-menu">
-          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
             <span>👤</span>
-            <span><%= user.full_name %></span>
+            <span class="user-name"><%= user.full_name %></span>
             <span class="caret">▾</span>
           </button>
           <div class="user-dropdown" role="menu">
@@ -46,30 +46,25 @@
       <section class="panel">
         <div class="section-header-row">
           <h2><%= option.title %></h2>
-          <div class="header-actions current-warehouse">
-            <span class="muted-text">Warehouse:</span>
-            <strong><%= warehouse.code %> — <%= warehouse.name %></strong>
-          </div>
         </div>
-        <p class="muted-text"><%= option.description %></p>
 
         <% if (!resources.length) { %>
-          <p class="muted-text">There are no locations to count in <%= warehouse.code %>. Ask an administrator to set up a resource whose category allows inventory.</p>
+          <p class="muted-text">There are no locations to count in <%= warehouse.code %>. Ask an administrator to set up a space whose category allows inventory.</p>
         <% } else if (!products.length) { %>
           <p class="muted-text">There are no active products to count. Ask an administrator to set up products first.</p>
         <% } else { %>
           <div id="count-alert"></div>
 
-          <div class="filter-bar" style="align-items: flex-start;">
+          <div class="filter-bar transaction-form">
             <label>
-              <span>Bin — scan a barcode or pick from the list</span>
+              <span>Bin</span>
               <input type="text" id="bin-input" class="input" list="bin-options" placeholder="Scan or select bin..." autocomplete="off" autofocus />
               <datalist id="bin-options"></datalist>
               <span class="muted-text" id="bin-description"></span>
             </label>
 
             <label>
-              <span>Product — scan a barcode or pick from the list</span>
+              <span>Product</span>
               <input type="text" id="product-input" class="input" list="product-options" placeholder="Scan or select product..." autocomplete="off" />
               <datalist id="product-options"></datalist>
               <span class="muted-text" id="product-description"></span>
@@ -272,54 +267,6 @@
       })();
     </script>
 
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        const menuItems = document.querySelectorAll('.menu-item');
-
-        function closeAllMenus() {
-          menuItems.forEach((item) => {
-            item.classList.remove('open');
-            const submenu = item.querySelector('.menu-submenu');
-            if (submenu) submenu.style.display = 'none';
-          });
-        }
-
-        menuItems.forEach((item) => {
-          const trigger = item.querySelector('.menu-trigger');
-          const submenu = item.querySelector('.menu-submenu');
-
-          if (!trigger || !submenu) return;
-
-          trigger.addEventListener('click', (event) => {
-            const href = trigger.getAttribute('href');
-
-            if (href === '#') {
-              event.preventDefault();
-              const shouldOpen = !item.classList.contains('open');
-              closeAllMenus();
-
-              if (shouldOpen) {
-                item.classList.add('open');
-                submenu.style.display = 'block';
-              }
-            }
-          });
-
-          item.addEventListener('mouseleave', () => {
-            if (!item.matches(':focus-within')) {
-              item.classList.remove('open');
-              submenu.style.display = 'none';
-            }
-          });
-        });
-
-        document.addEventListener('click', (event) => {
-          if (!event.target.closest('.menu-item')) {
-            closeAllMenus();
-          }
-        });
-      });
-    </script>
     <script src="/js/user-menu.js"></script>
   </body>
 </html>

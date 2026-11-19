@@ -1,0 +1,14 @@
+<%# One scan-or-pick field (public/js/combo-field.js). Locals: field, comboId, name, options [{ value, detail }], invalidMessage, required, autofocus, optional value. %>
+<label>
+  <span><%= field.label %></span>
+  <span class="combo-field" id="<%= comboId %>" data-combo data-invalid-message="<%= invalidMessage %>">
+    <input type="text" id="<%= comboId %>-input" name="<%= name %>" class="input combo-input" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="<%= comboId %>-list" value="<%= typeof value !== 'undefined' ? value : '' %>" <%= required ? 'required' : '' %> <%= autofocus ? 'autofocus' : '' %> />
+    <button type="button" class="combo-toggle" tabindex="-1" aria-label="Show <%= field.label.toLowerCase() %> list">▾</button>
+    <ul class="combo-list" id="<%= comboId %>-list" role="listbox" hidden>
+      <% options.forEach((option) => { %>
+        <li role="option" data-value="<%= option.value %>"><strong><%= option.value %></strong><% if (option.detail) { %> <span class="muted-text"><%= option.detail %></span><% } %></li>
+      <% }) %>
+    </ul>
+  </span>
+  <span class="muted-text combo-hint" id="<%= comboId %>-hint"><%= typeof emptyNote !== 'undefined' && !options.length ? emptyNote : '' %></span>
+</label>

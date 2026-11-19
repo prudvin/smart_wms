@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
+            <span>👤</span>
+            <span class="user-name"><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <% if (successMessage) { %>
+        <div class="alert alert-success" style="margin-top: 12px;"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error" style="margin-top: 12px;"><%= errorMessage %></div>
+      <% } %>
+
+      <%
+        // Filter options, from the postings actually loaded.
+        const distinct = (key) => [...new Set(postings.map((posting) => posting[key]).filter(Boolean))].sort();
+        const filterColumns = [
+          { id: 'warehouse', label: 'Warehouse', all: 'All warehouses', values: distinct('warehouse_code') },
+          { id: 'transaction', label: 'Transaction', all: 'All transactions', values: distinct('transaction') },
+          { id: 'product', label: 'Product', all: 'All products', values: distinct('product_code') },
+          { id: 'postedBy', label: 'Posted By', all: 'All users', values: distinct('posted_by_name') }
+        ];
+      %>
+
+      <section class="panel" style="margin-top: 12px;">
+        <div class="section-header-row">
+          <h2>Posting Log</h2>
+          <div class="header-actions">
+            <input type="search" id="table-search-input" class="table-search-input" placeholder="Search postings..." aria-label="Search postings" />
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <% filterColumns.forEach((filter) => { %>
+            <label>
+              <span><%= filter.label %></span>
+              <select class="input posting-filter" data-key="<%= filter.id %>">
+                <option value=""><%= filter.all %></option>
+                <% filter.values.forEach((value) => { %>
+                  <option value="<%= value %>"><%= value %></option>
+                <% }) %>
+              </select>
+            </label>
+          <% }) %>
+          <label>
+            <span>From date</span>
+            <input type="date" id="date-from" class="input" />
+          </label>
+          <label>
+            <span>To date</span>
+            <input type="date" id="date-to" class="input" />
+          </label>
+          <button type="button" class="filter-clear" id="clear-filters-btn">Clear filters</button>
+          <span class="filter-count muted-text" id="posting-count"></span>
+        </div>
+
+        <div class="table-wrapper">
+          <table class="resource-table" data-sortable>
+            <thead>
+              <tr>
+                <th data-sort="text">Posting</th>
+                <th data-sort="text">Posted At</th>
+                <th data-sort="text">Transaction</th>
+                <th data-sort="text">Document</th>
+                <th data-sort="text">Product</th>
+                <th data-sort="text">Batch</th>
+                <th data-sort="number">Quantity</th>
+                <th data-sort="text">UoM</th>
+                <th data-sort="text">From</th>
+                <th data-sort="text">To</th>
+                <th data-sort="text">Reference</th>
+                <th data-sort="text">Posted By</th>
+                <th data-sort="text">Warehouse</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% postings.forEach((posting) => { %>
+                <tr data-warehouse="<%= posting.warehouse_code || '' %>" data-transaction="<%= posting.transaction %>" data-product="<%= posting.product_code || '' %>" data-posted-by="<%= posting.posted_by_name || '' %>" data-date="<%= String(posting.posted_at || '').slice(0, 10) %>">
+                  <td data-label="Posting"><strong><%= posting.posting_label %></strong></td>
+                  <td data-label="Posted At"><%= posting.posted_at %></td>
+                  <td data-label="Transaction"><%= posting.transaction %></td>
+                  <td data-label="Document">
+                    <% if (posting.document_number && posting.order_path && posting.order_id) { %>
+                      <a href="<%= posting.order_path %>/<%= posting.order_id %>"><%= posting.document_label %> <%= posting.document_number %></a>
+                    <% } else { %>
+                      <%= posting.document_number || '—' %>
+                    <% } %>
+                  </td>
+                  <td data-label="Product"><%= posting.product_code ? posting.product_code + ' — ' + posting.product_name : '—' %></td>
+                  <td data-label="Batch"><%= posting.batch || '—' %></td>
+                  <td data-label="Quantity"><%= posting.quantity %></td>
+                  <td data-label="UoM"><%= posting.uom || '—' %></td>
+                  <td data-label="From"><%= posting.source_code || '—' %></td>
+                  <td data-label="To"><%= posting.destination_code || '—' %></td>
+                  <td data-label="Reference"><%= posting.reference || '—' %></td>
+                  <td data-label="Posted By"><%= posting.posted_by_name || '—' %></td>
+                  <td data-label="Warehouse"><%= posting.warehouse_code || '—' %></td>
+                </tr>
+              <% }) %>
+              <% if (!postings.length) { %>
+                <tr class="empty-row"><td colspan="13" class="muted-text">No postings yet. Postings appear here as movements and cycle counts are posted.</td></tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="/js/table-sort.js"></script>
+    <script>
+      (function () {
+        const searchInput = document.getElementById('table-search-input');
+        const filters = Array.from(document.querySelectorAll('.posting-filter'));
+        const dateFrom = document.getElementById('date-from');
+        const dateTo = document.getElementById('date-to');
+        const count = document.getElementById('posting-count');
+        const tableBody = document.querySelector('.resource-table tbody');
+        if (!tableBody) return;
+        const rows = Array.from(tableBody.rows).filter((row) => !row.classList.contains('empty-row'));
+
+        function applyFilters() {
+          const query = searchInput.value.trim().toLowerCase();
+          let shown = 0;
+          rows.forEach((row) => {
+            const visible = (!query || row.textContent.toLowerCase().includes(query))
+              && filters.every((select) => !select.value || row.dataset[select.dataset.key] === select.value)
+              && (!dateFrom.value || row.dataset.date >= dateFrom.value)
+              && (!dateTo.value || row.dataset.date <= dateTo.value);
+            row.style.display = visible ? '' : 'none';
+            if (visible) shown += 1;
+          });
+          count.textContent = `${shown} of ${rows.length} lines`;
+        }
+
+        searchInput.addEventListener('input', applyFilters);
+        [...filters, dateFrom, dateTo].forEach((control) => control.addEventListener('change', applyFilters));
+        document.getElementById('clear-filters-btn').addEventListener('click', () => {
+          searchInput.value = '';
+          [...filters, dateFrom, dateTo].forEach((control) => { control.value = ''; });
+          applyFilters();
+        });
+        applyFilters();
+      })();
+    </script>
+
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

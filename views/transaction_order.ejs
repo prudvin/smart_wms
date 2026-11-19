@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= pageTitle %></title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-content">
+        <div class="brand">S</div>
+        <div>
+          <strong>SmartWMS</strong>
+        </div>
+      </div>
+
+      <div class="topbar-content">
+        <div class="user-menu">
+          <button class="user-pill" type="button" aria-haspopup="true" aria-expanded="false" title="<%= user.full_name %>" aria-label="<%= user.full_name %>">
+            <span>👤</span>
+            <span class="user-name"><%= user.full_name %></span>
+            <span class="caret">▾</span>
+          </button>
+          <div class="user-dropdown" role="menu">
+            <form class="logout-form" action="/logout" method="post">
+              <button class="user-dropdown-item" type="submit" role="menuitem">Logout</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <%- include('partials/nav') %>
+
+    <main class="dashboard-shell">
+      <p class="breadcrumb" style="margin-top: 12px;"><a href="/transactions">← Transactions</a></p>
+      <% if (successMessage) { %>
+        <div class="alert alert-success"><%= successMessage %></div>
+      <% } %>
+      <% if (errorMessage) { %>
+        <div class="alert alert-error"><%= errorMessage %></div>
+      <% } %>
+
+      <section class="panel">
+        <div class="section-header-row">
+          <h2><%= kind.title %></h2>
+          <div class="header-actions current-warehouse">
+            <strong><%= warehouse.code %> — <%= warehouse.name %></strong>
+          </div>
+        </div>
+        <form class="filter-bar transaction-form" id="order-search-form" method="get" action="<%= basePath %>">
+          <%- include('partials/combo_field', {
+            field: { label: orderConfig.documentLabel + ' number' }, comboId: 'order-document', name: 'document', required: true, autofocus: !order,
+            value: documentNumber, invalidMessage: 'No ' + orderConfig.documentLabel.toLowerCase() + ' with this number in this warehouse.', options
+          }) %>
+          <button type="submit" class="btn btn-primary small-btn">Show</button>
+        </form>
+      </section>
+
+      <% if (order) { %>
+        <section class="panel" style="margin-top: 12px;">
+          <div class="section-header-row">
+            <h2><%= orderConfig.documentLabel %> <%= order.document_number %></h2>
+            <div class="header-actions">
+              <span class="status-badge order-status-<%= order.status.toLowerCase().replace(/\s+/g, '-') %>"><%= order.status %></span>
+            </div>
+          </div>
+
+          <dl class="order-summary">
+            <div><dt><%= orderConfig.partnerLabel %></dt><dd><%= order.partner_name ? order.partner_code + ' — ' + order.partner_name : '—' %></dd></div>
+            <div><dt>Document Date</dt><dd><%= order.document_date || '—' %></dd></div>
+            <div><dt><%= orderConfig.plannedDateLabel %></dt><dd><%= order.planned_date || '—' %></dd></div>
+            <div><dt>Reference</dt><dd><%= order.reference || '—' %></dd></div>
+            <% if (order.truck_number) { %>
+              <div><dt>Truck Number</dt><dd><strong><%= order.truck_number %></strong></dd></div>
+            <% } %>
+            <% if (order.delivered_at) { %>
+              <div><dt>Delivered</dt><dd><%= order.delivered_at %><%= order.delivered_by_name ? ' by ' + order.delivered_by_name : '' %></dd></div>
+            <% } %>
+          </dl>
+
+          <div class="table-wrapper">
+            <table class="resource-table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Product</th>
+                  <th>Description</th>
+                  <th>Batch</th>
+                  <th>Ordered</th>
+                  <th><%= orderConfig.processedLabel %></th>
+                  <th>UoM</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% order.items.forEach((item) => { %>
+                  <tr>
+                    <td data-label="Item"><%= item.item_number %></td>
+                    <td data-label="Product"><%= item.product_code || '—' %></td>
+                    <td data-label="Description"><%= item.product_name || '—' %></td>
+                    <td data-label="Batch"><%= item.batch || '—' %></td>
+                    <td data-label="Ordered"><%= item.quantity %></td>
+                    <td data-label="<%= orderConfig.processedLabel %>"><%= item.processed_quantity %></td>
+                    <td data-label="UoM"><%= item.uom || '—' %></td>
+                  </tr>
+                <% }) %>
+                <% if (!order.items.length) { %>
+                  <tr class="empty-row"><td colspan="7" class="muted-text">This <%= orderConfig.documentLabel.toLowerCase() %> has no items.</td></tr>
+                <% } %>
+              </tbody>
+            </table>
+          </div>
+
+          <% if (kind.code !== 'GI') { %>
+          <% } else if (order.status === 'Completed') { %>
+            <form class="filter-bar transaction-form" style="margin-top: 16px;" method="post" action="<%= basePath %>/<%= order.id %>/deliver">
+              <label>
+                <span>Truck Number</span>
+                <input type="text" name="truck_number" class="input" required autocomplete="off" autofocus value="<%= order.truck_number || '' %>" />
+              </label>
+              <div class="order-delivery-actions">
+                <button type="submit" class="btn btn-primary small-btn" onclick="return confirm('Mark outbound delivery <%= order.document_number %> as delivered?');">Delivered</button>
+                <a class="btn btn-secondary small-btn" href="<%= basePath %>/<%= order.id %>/bill-of-lading" target="_blank" rel="noopener">Print Bill of Lading</a>
+              </div>
+            </form>
+          <% } else if (order.status === 'Delivered') { %>
+            <div class="order-delivery-actions" style="margin-top: 16px;">
+              <a class="btn btn-secondary small-btn" href="<%= basePath %>/<%= order.id %>/bill-of-lading" target="_blank" rel="noopener">Print Bill of Lading</a>
+            </div>
+          <% } else { %>
+            <p class="info-box" style="margin-top: 16px;">
+              <%= order.status === 'Cancelled' ? 'This outbound delivery is cancelled.' : 'This outbound delivery can be delivered once it is completed (fully dispatched).' %>
+            </p>
+          <% } %>
+        </section>
+      <% } %>
+    </main>
+
+    <script src="/js/combo-field.js"></script>
+    <script>
+      // Picking a delivery from the list shows it straight away; a scan shows it on Enter.
+      (function () {
+        const form = document.getElementById('order-search-form');
+        const list = document.getElementById('order-document-list');
+        if (list) list.addEventListener('click', (event) => {
+          if (event.target.closest('[data-value]')) form.requestSubmit();
+        });
+      })();
+    </script>
+    <script src="/js/user-menu.js"></script>
+  </body>
+</html>

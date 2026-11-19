@@ -115,8 +115,8 @@ async function login(port, username, password) {
     const [returnBin] = await query("SELECT r.id FROM resources r WHERE r.code = 'BIN-002'");
     // With only one warehouse, Transactions skips the picker and selects it.
     const mainHome = await sendForm(port, '/transactions', 'GET', {}, mainCounter);
-    assert.match(mainHome.body, /Warehouse:<\/span>\s*<strong>WH_MAIN/, 'A single warehouse should be selected automatically');
-    assert.doesNotMatch(mainHome.body, /href="\/transactions\/warehouse">Change/, 'There is nothing to change with a single warehouse');
+    assert.match(mainHome.body, /current-warehouse">\s*<strong>WH_MAIN/, 'A single warehouse should be selected automatically');
+    assert.doesNotMatch(mainHome.body, /href="\/transactions\/warehouse"/, 'There is nothing to change with a single warehouse');
     const mainPicker = await sendForm(port, '/transactions/warehouse', 'GET', {}, mainCounter);
     assert.equal(mainPicker.headers.location, '/transactions', 'The picker should be skipped with a single warehouse');
     const pick = await sendForm(port, '/transactions/cycle-count', 'GET', {}, mainCounter);

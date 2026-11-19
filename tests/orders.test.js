@@ -68,7 +68,7 @@ function queryOne(sql, params = []) {
     assert.match(dashboard.body, /href="\/goods-receipts"/, 'Orders menu should include Goods Receipts');
     assert.match(dashboard.body, /href="\/goods-issues"/, 'Orders menu should include Goods Issues');
     const menuOrder = [...dashboard.body.matchAll(/class="menu-trigger"[^>]*>([^<▾]+)/g)].map((match) => match[1].trim());
-    assert.deepEqual(menuOrder, ['Dashboard', 'Transactions', 'Orders', 'Master Data', 'Configuration', 'Admin'], 'Menu should be in the agreed order');
+    assert.deepEqual(menuOrder, ['Dashboard', 'Transactions', 'Orders', 'Master Data', 'Reports', 'Admin'], 'Menu should be in the agreed order');
 
     const transactionsPage = await sendForm(port, '/transactions', 'GET', {}, cookies);
     assert.equal(transactionsPage.statusCode, 200, 'Transactions page should load');
@@ -152,6 +152,10 @@ function queryOne(sql, params = []) {
     assert.match(await listWith('status=Bogus&planned_from=not-a-date'), />4500000001</, 'Invalid filter values should be ignored');
     assert.match(await listWith('status=Open'), /match these filters/, 'An empty filtered list should say so');
     assert.match(await listWith(''), /data-sort="text"/, 'List columns should be sortable');
+    assert.match(await listWith('product=mat-1'), />4500000001</, 'Product filter should match the product code');
+    assert.match(await listWith('product=bolt'), />4500000001</, 'Product filter should match the product description');
+    assert.doesNotMatch(await listWith('product=NOPE'), />4500000001</, 'Product filter should exclude orders without the product');
+    assert.match(await listWith('product=NOPE'), /match these filters/, 'A product with no orders should say so');
 
     const grId = grPath.split('/').pop();
     const crossType = await sendForm(port, `/goods-issues/${grId}`, 'GET', {}, cookies);
